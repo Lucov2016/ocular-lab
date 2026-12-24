@@ -158,6 +158,8 @@ export class EyeEngine {
 
     this.calX = null;
     this.calY = null;
+    this.calStats = null;
+    this.calAccuracyPct = null;
     this.isCalibrated = false;
 
     // Histórico recente de posições estáveis para travar a mira ANTES da piscada começar
@@ -220,29 +222,72 @@ export class EyeEngine {
     }
   }
 
-  _featureVector(f) {
+  _rawFeatureArray(f) {
     if (this.trackMode === 'eyes') {
-      return [1, f.eyeX, f.eyeY];
+      return [f.eyeX, f.eyeY, f.eyeX * f.eyeX, f.eyeY * f.eyeY];
     }
     if (this.trackMode === 'head') {
-      return [1, f.yaw, f.pitch];
+      return [f.yaw, f.pitch, f.yaw * f.yaw, f.pitch * f.pitch];
     }
-    // Híbrido: mantém sinais de olho e cabeça SEPARADOS para a regressão aprender o peso real de cada um
-    return [1, f.eyeX, f.eyeY, f.yaw, f.pitch];
+    // Híbrido: olho + cabeça + termo quadrático vertical (corrige câmera no topo do celular)
+    return [f.eyeX, f.eyeY, f.yaw, f.pitch, f.pitch * f.pitch];
+  }
+
+  _standardizedVector(f) {
+    const raw = this._rawFeatureArray(f);
+    if (!this.calStats) return [1, ...raw];
+    const normed = raw.map((v, i) => (v - this.calStats.mean[i]) / this.calStats.std[i]);
+    return [1, ...normed];
   }
 
   calibrateFromSamples(samples) {
-    if (!samples || samples.length < 5) return false;
-    const fn = (s) => this._featureVector(s);
-    const wx = fitRidge(samples, fn, 'tx', 0.004);
-    const wy = fitRidge(samples, fn, 'ty', 0.004);
-    if (!wx || !wy) return false;
+    if (!samples || samples.length < 5) return { ok: false, accuracyPct: 0 };
+
+    // 1. Padronização Z-Score (crucial para equilibrar escalas de olho vs cabeça)
+    const rawList = samples.map((s) => this._rawFeatureArray(s));
+    const dim = rawList[0].length;
+    const mean = Array(dim).fill(0);
+    const std = Array(dim).fill(0);
+
+    for (const r of rawList) {
+      for (let i = 0; i < dim; i++) mean[i] += r[i] / rawList.length;
+    }
+    for (const r of rawList) {
+      for (let i = 0; i < dim; i++) {
+        const d = r[i] - mean[i];
+        std[i] += (d * d) / rawList.length;
+      }
+    }
+    for (let i = 0; i < dim; i++) {
+      std[i] = Math.max(1e-3, Math.sqrt(std[i]));
+    }
+    this.calStats = { mean, std };
+
+    // 2. Regressão Ridge padronizada
+    const fn = (s) => this._standardizedVector(s);
+    const wx = fitRidge(samples, fn, 'tx', 0.12);
+    const wy = fitRidge(samples, fn, 'ty', 0.12);
+    if (!wx || !wy) return { ok: false, accuracyPct: 0 };
+
     this.calX = wx;
     this.calY = wy;
     this.isCalibrated = true;
     this.filterX.reset();
     this.filterY.reset();
-    return true;
+
+    // 3. Calcula precisão estimada (erro médio em relação à diagonal da tela)
+    let errSum = 0;
+    for (const s of samples) {
+      const vec = fn(s);
+      const px = vec.reduce((acc, v, i) => acc + v * wx[i], 0);
+      const py = vec.reduce((acc, v, i) => acc + v * wy[i], 0);
+      errSum += Math.hypot(px - s.tx, py - s.ty);
+    }
+    const meanErr = errSum / samples.length;
+    const accuracyPct = Math.round(Math.max(0, Math.min(99, (1 - meanErr * 2.2) * 100)));
+    this.calAccuracyPct = accuracyPct;
+
+    return { ok: true, accuracyPct };
   }
 
   /**
@@ -319,11 +364,15 @@ export class EyeEngine {
 
     const { yaw, pitch } = this._extractHeadPose(matrixData, landmarks);
 
+    // Distância estimada pela largura entre os cantos externos dos olhos (33 e 263)
+    const eyeSpan = Math.hypot(rOuter.x - lOuter.x, rOuter.y - lOuter.y);
+
     return {
       eyeX,
       eyeY,
       yaw,
       pitch,
+      eyeSpan,
       lIris,
       rIris,
       nose: landmarks[1]
@@ -333,7 +382,7 @@ export class EyeEngine {
   _mapToScreen(features) {
     let nx, ny;
     if (this.isCalibrated && this.calX && this.calY) {
-      const vec = this._featureVector(features);
+      const vec = this._standardizedVector(features);
       nx = vec.reduce((acc, v, i) => acc + v * this.calX[i], 0);
       ny = vec.reduce((acc, v, i) => acc + v * this.calY[i], 0);
     } else {

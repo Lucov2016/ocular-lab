@@ -236,6 +236,17 @@ function handleEngineFrame(data) {
   barBlinkL.style.width = `${Math.min(100, data.blinkL * 100)}%`;
   barBlinkR.style.width = `${Math.min(100, data.blinkR * 100)}%`;
 
+  // Atualiza status de distância ideal (~40-55cm) para evitar que pálpebras cubram a íris
+  if (data.features?.eyeSpan) {
+    if (data.features.eyeSpan > 0.34) {
+      statusText.textContent = 'Afaste um pouco o celular (~45 cm) para melhorar a visão dos olhos.';
+    } else if (data.features.eyeSpan < 0.11) {
+      statusText.textContent = 'Aproxime um pouco o celular para melhorar o rastreamento.';
+    } else if (engine.isCalibrated && engine.calAccuracyPct !== null) {
+      statusText.textContent = `Calibrado (9 pts) • Precisão estimada: ${engine.calAccuracyPct}%`;
+    }
+  }
+
   // Se estiver calibrando, coleta amostras (ignorando frames enquanto pisca!)
   if (calibration.active) {
     calibration.collect(data.features, data.blinkAvg || 0);
@@ -272,24 +283,43 @@ function handleEngineFrame(data) {
   }
 }
 
-// --- Calibração de 9 Pontos (Grade 3x3) ---
-const CAL_POINTS = [
-  { tx: 0.5, ty: 0.5 },
-  { tx: 0.1, ty: 0.14 },
-  { tx: 0.5, ty: 0.14 },
-  { tx: 0.9, ty: 0.14 },
-  { tx: 0.9, ty: 0.5 },
-  { tx: 0.9, ty: 0.86 },
-  { tx: 0.5, ty: 0.86 },
-  { tx: 0.1, ty: 0.86 },
-  { tx: 0.1, ty: 0.5 }
+// --- Calibração de 9 Pontos (Grade 3x3 com margem segura em pixels) ---
+const CAL_GRID = [
+  { gx: 0.5, gy: 0.5 },
+  { gx: 0.0, gy: 0.0 },
+  { gx: 0.5, gy: 0.0 },
+  { gx: 1.0, gy: 0.0 },
+  { gx: 1.0, gy: 0.5 },
+  { gx: 1.0, gy: 1.0 },
+  { gx: 0.5, gy: 1.0 },
+  { gx: 0.0, gy: 1.0 },
+  { gx: 0.0, gy: 0.5 }
 ];
+
+function getSafeCalPointPx(gx, gy) {
+  const vw = window.visualViewport?.width || window.innerWidth;
+  const vh = window.visualViewport?.height || window.innerHeight;
+  const padX = Math.max(46, Math.round(vw * 0.14));
+  const padTop = Math.max(64, Math.round(vh * 0.14));
+  const padBottom = Math.max(84, Math.round(vh * 0.18));
+
+  const x = Math.round(padX + gx * Math.max(40, vw - padX * 2));
+  const y = Math.round(padTop + gy * Math.max(40, vh - padTop - padBottom));
+
+  return {
+    x,
+    y,
+    tx: x / window.innerWidth,
+    ty: y / window.innerHeight
+  };
+}
 
 const calibration = {
   active: false,
   step: 0,
   samples: [],
   buffer: [],
+  currentPt: null,
   stepStartedAt: 0,
 
   start() {
@@ -308,18 +338,20 @@ const calibration = {
   },
 
   _showStep() {
-    const pt = CAL_POINTS[this.step];
+    const g = CAL_GRID[this.step];
+    const pt = getSafeCalPointPx(g.gx, g.gy);
+    this.currentPt = pt;
     calStepNum.textContent = this.step + 1;
-    calTarget.style.left = `${pt.tx * 100}%`;
-    calTarget.style.top = `${pt.ty * 100}%`;
+    calTarget.style.left = `${pt.x}px`;
+    calTarget.style.top = `${pt.y}px`;
     this.buffer = [];
     this.stepStartedAt = performance.now();
   },
 
   collect(features, blinkAvg = 0) {
     const elapsed = performance.now() - this.stepStartedAt;
-    // Espera 500ms para o usuário fixar o olhar no ponto e ignora frames durante piscadas
-    if (elapsed < 500 || blinkAvg > 0.18) return;
+    // Espera 550ms para o usuário fixar o olhar no ponto e ignora frames durante piscadas
+    if (elapsed < 550 || blinkAvg > 0.18) return;
 
     this.buffer.push({
       eyeX: features.eyeX,
@@ -328,33 +360,32 @@ const calibration = {
       pitch: features.pitch
     });
 
-    if (this.buffer.length >= 20) {
+    if (this.buffer.length >= 22) {
       this.commitStep();
     }
   },
 
   commitStep() {
-    if (!this.active || this.buffer.length === 0) return;
+    if (!this.active || this.buffer.length === 0 || !this.currentPt) return;
     const n = this.buffer.length;
     const avg = (key) => this.buffer.reduce((s, v) => s + v[key], 0) / n;
-    const pt = CAL_POINTS[this.step];
     this.samples.push({
       eyeX: avg('eyeX'),
       eyeY: avg('eyeY'),
       yaw: avg('yaw'),
       pitch: avg('pitch'),
-      tx: pt.tx,
-      ty: pt.ty
+      tx: this.currentPt.tx,
+      ty: this.currentPt.ty
     });
     playTone(540 + this.step * 45, 0.08, 'sine', 0.12);
 
     this.step++;
-    if (this.step >= CAL_POINTS.length) {
-      const ok = engine.calibrateFromSamples(this.samples);
+    if (this.step >= CAL_GRID.length) {
+      const res = engine.calibrateFromSamples(this.samples);
       this.active = false;
       calOverlay.classList.add('hidden');
-      statusText.textContent = ok
-        ? 'Calibrado (9 pts)! Olhe e pisque 2x para selecionar.'
+      statusText.textContent = res.ok
+        ? `Calibrado (9 pts) • Precisão estimada: ${res.accuracyPct}%`
         : 'Falha na calibração. Tente novamente mantendo boa luz.';
     } else {
       this._showStep();

@@ -714,6 +714,9 @@ body {
 .calibration-overlay {
   position: fixed;
   inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  overflow: hidden;
   background: rgba(7, 11, 22, 0.94);
   z-index: 200;
   display: flex;
