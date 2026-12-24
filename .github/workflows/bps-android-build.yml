@@ -39,6 +39,27 @@ jobs:
             npm run build
           fi
 
+      - name: Gerar metadados de versao (build-info.json)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const commitMsg = execSync("git log -1 --pretty=%s").toString().trim();
+            const commitSha = execSync("git rev-parse --short HEAD").toString().trim();
+            const buildNum = Number(process.env.BUILD_NUM || 1);
+            const info = {
+              build: buildNum,
+              version: `1.0.${buildNum}`,
+              commit: commitSha,
+              notes: commitMsg || "Nova atualização disponível",
+              builtAt: new Date().toISOString()
+            };
+            fs.writeFileSync("www/build-info.json", JSON.stringify(info, null, 2));
+            console.log("build-info.json gerado:", info);
+          '
+        env:
+          BUILD_NUM: ${{ github.run_number }}
+
       - name: Setup JDK (Android)
         if: ${{ inputs.mode == 'build' || inputs.mode == 'both' }}
         uses: actions/setup-java@v4
@@ -119,5 +140,11 @@ jobs:
         run: |
           APK_FILE=$(ls android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -n 1 || true)
           if [ -n "$APK_FILE" ]; then
-            gh release create bps-latest "$APK_FILE" --title "Ocular Lab APK (BPS)" --notes "APK gerado automaticamente pelo Builder Ployer Studio" || gh release upload bps-latest "$APK_FILE" --clobber
+            NOTES=$(printf "APK gerado automaticamente pelo Builder Ployer Studio\n\n\`\`\`json\n%s\n\`\`\`" "$(cat www/build-info.json)")
+            if gh release view bps-latest >/dev/null 2>&1; then
+              gh release upload bps-latest "$APK_FILE" --clobber
+              gh release edit bps-latest --title "Ocular Lab APK (BPS)" --notes "$NOTES"
+            else
+              gh release create bps-latest "$APK_FILE" --title "Ocular Lab APK (BPS)" --notes "$NOTES"
+            fi
           fi

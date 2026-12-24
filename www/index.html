@@ -230,6 +230,11 @@
             <div><span>Rosto</span><strong id="tel-face">Ausente</strong></div>
           </div>
 
+          <div class="update-row">
+            <span id="app-version-label">Versão: carregando...</span>
+            <button id="btn-check-update" class="btn secondary" data-eye-target>Verificar atualização</button>
+          </div>
+
           <p class="lab-note">
             <strong>Dica de uso:</strong> Boa iluminação no rosto e manter a cabeça a ~50 cm da câmera aumentam muito a precisão.
             Se o cursor estiver "nervoso", aumente a suavização ou use o modo Híbrido.
@@ -259,6 +264,24 @@
     <div id="cal-target" class="cal-target">
       <div class="cal-progress-ring"></div>
       <div class="cal-core"></div>
+    </div>
+  </div>
+
+  <!-- Modal de Atualização In-App -->
+  <div id="update-modal" class="update-modal hidden" role="dialog" aria-modal="true" aria-labelledby="update-title">
+    <div class="update-card">
+      <div class="update-badge">NOVA ATUALIZAÇÃO DISPONÍVEL</div>
+      <h2 id="update-title">Nova versão do Ocular Lab</h2>
+      <p class="update-versions">
+        Atual: <strong id="upd-cur-ver">--</strong> → Nova: <strong id="upd-new-ver">--</strong>
+      </p>
+      <div class="update-notes" id="upd-notes">Melhorias e correções recentes.</div>
+      <div class="update-actions">
+        <button id="btn-update-later" class="btn secondary" data-eye-target>Depois</button>
+        <a id="btn-update-install" class="btn primary" href="#" target="_blank" rel="noopener" data-eye-target>
+          Baixar e Instalar
+        </a>
+      </div>
     </div>
   </div>
 

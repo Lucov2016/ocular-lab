@@ -604,3 +604,99 @@ const game = {
 };
 
 btnGameToggle.addEventListener('click', () => game.toggle());
+
+// --- SISTEMA DE ATUALIZAÇÃO IN-APP (GITHUB RELEASES / BPS) ---
+const UPDATE_API_URL =
+  'https://api.github.com/repos/Lucov2016/ocular-lab/releases/tags/bps-latest';
+
+const updateModal = document.getElementById('update-modal');
+const updCurVer = document.getElementById('upd-cur-ver');
+const updNewVer = document.getElementById('upd-new-ver');
+const updNotes = document.getElementById('upd-notes');
+const btnUpdateLater = document.getElementById('btn-update-later');
+const btnUpdateInstall = document.getElementById('btn-update-install');
+const btnCheckUpdate = document.getElementById('btn-check-update');
+const appVersionLabel = document.getElementById('app-version-label');
+
+let localBuildInfo = { build: 0, version: '1.0.0-dev' };
+
+async function loadLocalBuildInfo() {
+  try {
+    const r = await fetch('./build-info.json', { cache: 'no-store' });
+    if (r.ok) {
+      localBuildInfo = await r.json();
+    }
+  } catch {
+    // Fallback padrão
+  }
+  appVersionLabel.textContent = `Versão: v${localBuildInfo.version} (build #${localBuildInfo.build})`;
+}
+
+function parseReleaseMeta(body) {
+  if (!body) return null;
+  const match = body.match(/```json\s*([\s\S]*?)```/);
+  if (!match) return null;
+  try {
+    return JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+async function checkForAppUpdate(manual = false) {
+  try {
+    if (manual) {
+      btnCheckUpdate.disabled = true;
+      btnCheckUpdate.textContent = 'Verificando...';
+    }
+
+    const res = await fetch(`${UPDATE_API_URL}?t=${Date.now()}`, {
+      headers: { Accept: 'application/vnd.github+json' }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const release = await res.json();
+
+    const meta = parseReleaseMeta(release.body);
+    const apkAsset = (release.assets || []).find((a) => a.name.endsWith('.apk'));
+    if (!meta || !apkAsset) {
+      if (manual) appVersionLabel.textContent = `v${localBuildInfo.version} — Nenhuma atualização publicada ainda.`;
+      return;
+    }
+
+    const remoteBuild = Number(meta.build || 0);
+    const currentBuild = Number(localBuildInfo.build || 0);
+
+    if (remoteBuild > currentBuild) {
+      updCurVer.textContent = `v${localBuildInfo.version} (#${currentBuild})`;
+      updNewVer.textContent = `v${meta.version} (#${remoteBuild})`;
+      updNotes.textContent = meta.notes || 'Nova compilação pronta para instalar.';
+      btnUpdateInstall.href = apkAsset.browser_download_url;
+      updateModal.classList.remove('hidden');
+    } else if (manual) {
+      appVersionLabel.textContent = `v${localBuildInfo.version} (#${currentBuild}) — Você já está na última versão!`;
+    }
+  } catch (err) {
+    if (manual) {
+      appVersionLabel.textContent = `Erro ao checar atualização: ${err.message}`;
+    }
+  } finally {
+    if (manual) {
+      btnCheckUpdate.disabled = false;
+      btnCheckUpdate.textContent = 'Verificar atualização';
+    }
+  }
+}
+
+btnUpdateLater.addEventListener('click', () => {
+  updateModal.classList.add('hidden');
+});
+
+btnCheckUpdate.addEventListener('click', () => checkForAppUpdate(true));
+
+// Carrega versão local e checa automaticamente ao abrir o app
+loadLocalBuildInfo().then(() => {
+  // Evita abrir modal em dev local (build 0), mas ativa em todos os APKs compilados (build >= 1)
+  if (Number(localBuildInfo.build || 0) > 0) {
+    setTimeout(() => checkForAppUpdate(false), 1800);
+  }
+});
