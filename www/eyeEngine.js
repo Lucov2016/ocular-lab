@@ -4,9 +4,8 @@ import {
 } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
 
 /**
- * Filtro simples de suavização adaptativa (estilo One-Euro simplificado):
- * quando o movimento é pequeno, suaviza bastante (elimina tremor);
- * quando há um movimento rápido de olhar (sacada), responde rápido.
+ * Filtro adaptativo (estilo One-Euro simplificado):
+ * suaviza forte quando parado (zero tremor), acelera em sacadas rápidas.
  */
 class AdaptiveFilter {
   constructor() {
@@ -23,20 +22,18 @@ class AdaptiveFilter {
       return next;
     }
     const delta = Math.abs(next - this.value);
-    // Se o salto for grande (sacada), reduz a inércia para resposta rápida
-    const adaptiveAlpha = Math.min(1, Math.max(0.06, (1 - smoothness) + delta * 1.4));
+    const adaptiveAlpha = Math.min(1, Math.max(0.05, (1 - smoothness) + delta * 1.5));
     this.value = this.value + adaptiveAlpha * (next - this.value);
     return this.value;
   }
 }
 
 /**
- * Regressão linear (mínimos quadrados) 2D -> 1D:
- * mapeia [1, fx, fy] -> coordenada normalizada da tela [0..1].
+ * Resolve sistema linear NxN por eliminação de Gauss com pivoteamento parcial.
  */
-function solveLinear3x3(A, b) {
+function solveLinearNxN(A, b) {
+  const n = b.length;
   const M = A.map((row, i) => [...row, b[i]]);
-  const n = 3;
   for (let i = 0; i < n; i++) {
     let maxRow = i;
     for (let k = i + 1; k < n; k++) {
@@ -44,7 +41,7 @@ function solveLinear3x3(A, b) {
     }
     [M[i], M[maxRow]] = [M[maxRow], M[i]];
     const pivot = M[i][i];
-    if (Math.abs(pivot) < 1e-8) return null;
+    if (Math.abs(pivot) < 1e-9) return null;
     for (let j = i; j <= n; j++) M[i][j] /= pivot;
     for (let k = 0; k < n; k++) {
       if (k !== i) {
@@ -53,32 +50,34 @@ function solveLinear3x3(A, b) {
       }
     }
   }
-  return [M[0][3], M[1][3], M[2][3]];
+  return M.map((row) => row[n]);
 }
 
-function fitAffine(samples, targetKey) {
-  // Normal equations: (X^T X) w = X^T y
-  const XtX = [
-    [0, 0, 0],
-    [0, 0, 0],
-    [0, 0, 0]
-  ];
-  const Xty = [0, 0, 0];
+/**
+ * Regressão Ridge multivariada: aprende os pesos ideais para [1, eyeX, eyeY, yaw, pitch].
+ */
+function fitRidge(samples, featureFn, targetKey, lambda = 0.004) {
+  const dim = featureFn(samples[0]).length;
+  const XtX = Array.from({ length: dim }, () => Array(dim).fill(0));
+  const Xty = Array(dim).fill(0);
 
   for (const s of samples) {
-    const x = [1, s.fx, s.fy];
+    const x = featureFn(s);
     const y = s[targetKey];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < dim; i++) {
       Xty[i] += x[i] * y;
-      for (let j = 0; j < 3; j++) {
+      for (let j = 0; j < dim; j++) {
         XtX[i][j] += x[i] * x[j];
       }
     }
   }
-  // Pequena regularização (ridge) para estabilidade numérica
-  XtX[1][1] += 1e-4;
-  XtX[2][2] += 1e-4;
-  return solveLinear3x3(XtX, Xty);
+
+  // Regularização Ridge (não penaliza o bias x[0])
+  for (let i = 1; i < dim; i++) {
+    XtX[i][i] += lambda;
+  }
+
+  return solveLinearNxN(XtX, Xty);
 }
 
 /**
@@ -101,7 +100,6 @@ class DoubleBlinkDetector {
       return { event: null, state: 'triggered' };
     }
 
-    // Expira a primeira piscada se passou da janela
     if (this.firstBlinkAt > 0 && now - this.firstBlinkAt > windowMs) {
       this.firstBlinkAt = 0;
       this.state = 'idle';
@@ -116,8 +114,7 @@ class DoubleBlinkDetector {
       this.isClosed = false;
       const duration = now - this.closedAt;
 
-      // Piscada válida: entre 45ms e 420ms (evita ruído e olho fechado dormindo)
-      if (duration >= 45 && duration <= 420) {
+      if (duration >= 40 && duration <= 450) {
         if (this.firstBlinkAt === 0) {
           this.firstBlinkAt = now;
           this.state = 'first_blink';
@@ -159,10 +156,15 @@ export class EyeEngine {
     this.filterY = new AdaptiveFilter();
     this.blinkDetector = new DoubleBlinkDetector();
 
-    // Coeficientes de calibração (mapeamento afim)
     this.calX = null;
     this.calY = null;
     this.isCalibrated = false;
+
+    // Histórico recente de posições estáveis para travar a mira ANTES da piscada começar
+    this.posHistory = [];
+    this.frozenPos = null;
+    this.freezeUntil = 0;
+    this.prevBlinkAvg = 0;
 
     this.lastFeatures = null;
     this.lastVideoTime = -1;
@@ -184,7 +186,7 @@ export class EyeEngine {
       runningMode: 'VIDEO',
       numFaces: 1,
       outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: false
+      outputFacialTransformationMatrixes: true
     });
 
     onStatus?.('Solicitando acesso à câmera frontal...');
@@ -204,7 +206,7 @@ export class EyeEngine {
     this.canvasEl.height = this.videoEl.videoHeight || 480;
 
     this.running = true;
-    onStatus?.('Câmera ativa! Clique em "Calibrar Olhar" para maior precisão.');
+    onStatus?.('Câmera ativa! Faça a calibração de 9 pontos para máxima precisão.');
     this._loop();
   }
 
@@ -218,10 +220,22 @@ export class EyeEngine {
     }
   }
 
+  _featureVector(f) {
+    if (this.trackMode === 'eyes') {
+      return [1, f.eyeX, f.eyeY];
+    }
+    if (this.trackMode === 'head') {
+      return [1, f.yaw, f.pitch];
+    }
+    // Híbrido: mantém sinais de olho e cabeça SEPARADOS para a regressão aprender o peso real de cada um
+    return [1, f.eyeX, f.eyeY, f.yaw, f.pitch];
+  }
+
   calibrateFromSamples(samples) {
-    if (!samples || samples.length < 4) return false;
-    const wx = fitAffine(samples, 'tx');
-    const wy = fitAffine(samples, 'ty');
+    if (!samples || samples.length < 5) return false;
+    const fn = (s) => this._featureVector(s);
+    const wx = fitRidge(samples, fn, 'tx', 0.004);
+    const wy = fitRidge(samples, fn, 'ty', 0.004);
     if (!wx || !wy) return false;
     this.calX = wx;
     this.calY = wy;
@@ -231,71 +245,109 @@ export class EyeEngine {
     return true;
   }
 
-  _extractFeatures(landmarks) {
-    // Olho esquerdo (perspectiva do modelo): cantos 33 e 133, pálpebras 159 e 145, íris 468
-    // Olho direito: cantos 362 e 263, pálpebras 386 e 374, íris 473
+  /**
+   * Extrai orientação 3D rígida da cabeça (yaw, pitch) a partir da matriz 4x4 do MediaPipe.
+   * Completamente imune a sobrancelhas, boca e piscadas!
+   */
+  _extractHeadPose(matrixData, landmarks) {
+    if (matrixData && matrixData.length === 16) {
+      // Matriz column-major 4x4: r00=m[0], r10=m[1], r20=m[2], r21=m[6], r22=m[10]
+      const r20 = matrixData[2];
+      const r21 = matrixData[6];
+      const r22 = matrixData[10];
+      const yaw = Math.asin(Math.max(-1, Math.min(1, -r20))); // esquerda/direita
+      const pitch = Math.atan2(r21, r22); // cima/baixo
+      // Espelhar yaw para câmera frontal espelhada
+      return { yaw: -yaw, pitch };
+    }
+
+    // Fallback usando pontos rígidos (cantos externos dos olhos + ponte nasal)
+    const lOuter = landmarks[33];
+    const rOuter = landmarks[263];
+    const noseBridge = landmarks[168];
+    const noseTip = landmarks[1];
+    const eyeSpan = Math.max(1e-4, Math.hypot(rOuter.x - lOuter.x, rOuter.y - lOuter.y));
+    const midX = (lOuter.x + rOuter.x) * 0.5;
+    const midY = (lOuter.y + rOuter.y) * 0.5;
+    return {
+      yaw: -(noseTip.x - midX) / eyeSpan,
+      pitch: (noseTip.y - midY) / eyeSpan
+    };
+  }
+
+  /**
+   * Extrai vetor de olhar SEM depender de pálpebras ou sobrancelhas:
+   * - Usa cantos rígidos dos olhos (33/133 e 362/263) + escala por largura do olho (não altura da pálpebra!)
+   * - Combina com blendshapes de direção do olhar do MediaPipe (eyeLookIn/Out/Up/Down),
+   *   que são treinados para separar olhar de movimento de sobrancelha.
+   */
+  _extractFeatures(landmarks, blendMap, matrixData) {
     const lOuter = landmarks[33];
     const lInner = landmarks[133];
-    const lTop = landmarks[159];
-    const lBot = landmarks[145];
     const lIris = landmarks[468];
 
     const rInner = landmarks[362];
     const rOuter = landmarks[263];
-    const rTop = landmarks[386];
-    const rBot = landmarks[374];
     const rIris = landmarks[473];
 
-    // Posição normalizada da íris dentro da abertura do olho [0..1]
-    const lEyeX = (lIris.x - lOuter.x) / Math.max(1e-4, lInner.x - lOuter.x);
-    const rEyeX = (rIris.x - rInner.x) / Math.max(1e-4, rOuter.x - rInner.x);
-    const eyeX = (lEyeX + rEyeX) * 0.5;
+    // Largura rígida de cada olho (não muda com sobrancelha nem piscada)
+    const lWidth = Math.max(1e-4, Math.hypot(lInner.x - lOuter.x, lInner.y - lOuter.y));
+    const rWidth = Math.max(1e-4, Math.hypot(rOuter.x - rInner.x, rOuter.y - rInner.y));
 
-    const lEyeY = (lIris.y - lTop.y) / Math.max(1e-4, lBot.y - lTop.y);
-    const rEyeY = (rIris.y - rTop.y) / Math.max(1e-4, rBot.y - rTop.y);
-    const eyeY = (lEyeY + rEyeY) * 0.5;
+    const lMidX = (lOuter.x + lInner.x) * 0.5;
+    const lMidY = (lOuter.y + lInner.y) * 0.5;
+    const rMidX = (rOuter.x + rInner.x) * 0.5;
+    const rMidY = (rOuter.y + rInner.y) * 0.5;
 
-    // Orientação aproximada da cabeça usando nariz (1) em relação às bordas do rosto (234, 454, 10, 152)
-    const nose = landmarks[1];
-    const leftCheek = landmarks[234];
-    const rightCheek = landmarks[454];
-    const forehead = landmarks[10];
-    const chin = landmarks[152];
+    // Offset da íris relativo ao eixo rígido dos cantos (escalado pela largura!)
+    const geomX = -(((lIris.x - lMidX) / lWidth) + ((rIris.x - rMidX) / rWidth)) * 0.5;
+    const geomY = (((lIris.y - lMidY) / lWidth) + ((rIris.y - rMidY) / rWidth)) * 0.5;
 
-    const headX = (nose.x - leftCheek.x) / Math.max(1e-4, rightCheek.x - leftCheek.x);
-    const headY = (nose.y - forehead.y) / Math.max(1e-4, chin.y - forehead.y);
+    // Blendshapes de direção do olhar (separados de sobrancelhas/pálpebras pelo modelo neural)
+    const lookRight = ((blendMap.eyeLookOutRight || 0) + (blendMap.eyeLookInLeft || 0)) * 0.5;
+    const lookLeft = ((blendMap.eyeLookInRight || 0) + (blendMap.eyeLookOutLeft || 0)) * 0.5;
+    const lookUp = ((blendMap.eyeLookUpLeft || 0) + (blendMap.eyeLookUpRight || 0)) * 0.5;
+    const lookDown = ((blendMap.eyeLookDownLeft || 0) + (blendMap.eyeLookDownRight || 0)) * 0.5;
 
-    // Espelhar eixo X porque a câmera frontal é espelhada para o usuário
-    const mirroredEyeX = 1 - eyeX;
-    const mirroredHeadX = 1 - headX;
+    // Câmera espelhada: olhar para direita física -> direita na tela
+    const bsX = lookRight - lookLeft;
+    const bsY = lookDown - lookUp;
 
-    let fx, fy;
-    if (this.trackMode === 'eyes') {
-      fx = mirroredEyeX;
-      fy = eyeY;
-    } else if (this.trackMode === 'head') {
-      fx = mirroredHeadX;
-      fy = headY;
-    } else {
-      // Híbrido: combina movimento da íris + leve movimento natural da cabeça
-      fx = mirroredEyeX * 0.55 + mirroredHeadX * 0.45;
-      fy = eyeY * 0.45 + headY * 0.55;
-    }
+    // Combinação limpa: geometria rígida + blendshapes de olhar
+    const eyeX = geomX * 0.55 + bsX * 0.45;
+    const eyeY = geomY * 0.45 + bsY * 0.55;
 
-    return { fx, fy, lIris, rIris, nose };
+    const { yaw, pitch } = this._extractHeadPose(matrixData, landmarks);
+
+    return {
+      eyeX,
+      eyeY,
+      yaw,
+      pitch,
+      lIris,
+      rIris,
+      nose: landmarks[1]
+    };
   }
 
-  _mapToScreen(fx, fy) {
+  _mapToScreen(features) {
     let nx, ny;
     if (this.isCalibrated && this.calX && this.calY) {
-      nx = this.calX[0] + this.calX[1] * fx + this.calX[2] * fy;
-      ny = this.calY[0] + this.calY[1] * fx + this.calY[2] * fy;
+      const vec = this._featureVector(features);
+      nx = vec.reduce((acc, v, i) => acc + v * this.calX[i], 0);
+      ny = vec.reduce((acc, v, i) => acc + v * this.calY[i], 0);
     } else {
-      // Mapeamento padrão aproximado antes de calibrar
-      const gainX = this.trackMode === 'eyes' ? 3.2 : 2.6;
-      const gainY = this.trackMode === 'eyes' ? 3.2 : 2.8;
-      nx = 0.5 + (fx - 0.5) * gainX;
-      ny = 0.5 + (fy - 0.5) * gainY;
+      // Mapeamento padrão antes de calibrar
+      if (this.trackMode === 'eyes') {
+        nx = 0.5 + features.eyeX * 1.8;
+        ny = 0.5 + features.eyeY * 2.2;
+      } else if (this.trackMode === 'head') {
+        nx = 0.5 + features.yaw * 1.6;
+        ny = 0.5 + features.pitch * 1.8;
+      } else {
+        nx = 0.5 + features.eyeX * 1.1 + features.yaw * 1.1;
+        ny = 0.5 + features.eyeY * 1.2 + features.pitch * 1.2;
+      }
     }
 
     nx = Math.min(1, Math.max(0, nx));
@@ -312,7 +364,18 @@ export class EyeEngine {
     };
   }
 
-  _drawOverlay(features, blinkL, blinkR) {
+  _getPreBlinkPosition(now) {
+    // Busca a posição estável ~130ms atrás (antes da pálpebra começar a fechar)
+    const targetTime = now - 130;
+    for (let i = this.posHistory.length - 1; i >= 0; i--) {
+      if (this.posHistory[i].t <= targetTime) {
+        return this.posHistory[i].pos;
+      }
+    }
+    return this.posHistory[0]?.pos || this.frozenPos || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  }
+
+  _drawOverlay(features, blinkAvg) {
     const ctx = this.ctx;
     const w = this.canvasEl.width;
     const h = this.canvasEl.height;
@@ -327,7 +390,7 @@ export class EyeEngine {
       ctx.fill();
     };
 
-    const blinkColor = (blinkL + blinkR) * 0.5 >= this.blinkThreshold ? '#fbbf24' : '#38bdf8';
+    const blinkColor = blinkAvg >= this.blinkThreshold ? '#fbbf24' : '#38bdf8';
     drawDot(features.lIris, blinkColor, 5);
     drawDot(features.rIris, blinkColor, 5);
     drawDot(features.nose, '#34d399', 4);
@@ -337,7 +400,6 @@ export class EyeEngine {
     if (!this.running) return;
     const now = performance.now();
 
-    // FPS
     this.fpsCounter.frames++;
     if (now - this.fpsCounter.last >= 500) {
       this.fpsCounter.fps = Math.round(
@@ -354,41 +416,64 @@ export class EyeEngine {
     ) {
       this.lastVideoTime = this.videoEl.currentTime;
       const results = this.landmarker.detectForVideo(this.videoEl, now);
-
       const faceFound = results.faceLandmarks && results.faceLandmarks.length > 0;
 
       if (faceFound) {
         const landmarks = results.faceLandmarks[0];
-        const features = this._extractFeatures(landmarks);
-        this.lastFeatures = features;
 
-        // Blendshapes de piscada
-        let blinkL = 0;
-        let blinkR = 0;
+        const blendMap = {};
         const shapes = results.faceBlendshapes?.[0]?.categories;
         if (shapes) {
           for (const s of shapes) {
-            if (s.categoryName === 'eyeBlinkLeft') blinkL = s.score;
-            else if (s.categoryName === 'eyeBlinkRight') blinkR = s.score;
+            blendMap[s.categoryName] = s.score;
           }
         }
 
-        // Usa a média dos dois olhos (piscada simultânea natural)
+        const blinkL = blendMap.eyeBlinkLeft || 0;
+        const blinkR = blendMap.eyeBlinkRight || 0;
         const blinkAvg = (blinkL + blinkR) * 0.5;
+        const blinkRising = blinkAvg - this.prevBlinkAvg > 0.06;
+        this.prevBlinkAvg = blinkAvg;
+
+        const matrixData = results.facialTransformationMatrixes?.[0]?.data || null;
+        const features = this._extractFeatures(landmarks, blendMap, matrixData);
+        this.lastFeatures = features;
+
         const blinkResult = this.blinkDetector.update(blinkAvg, now, {
           threshold: this.blinkThreshold,
           windowMs: this.blinkWindowMs
         });
 
-        // Enquanto os olhos estão fechados no meio da piscada, congela o cursor
-        // para não "puxar" para baixo ao piscar!
-        let screenPos = this._lastScreenPos;
-        if (blinkAvg < this.blinkThreshold * 0.75 || !screenPos) {
-          screenPos = this._mapToScreen(features.fx, features.fy);
-          this._lastScreenPos = screenPos;
+        // ANTI-SALTO NA PISCADA:
+        // Assim que a pálpebra começa a mexer (> 0.16) ou durante a sequência de piscada dupla,
+        // trava a mira na posição estável de ~130ms ATRÁS (antes de começar a piscar)!
+        const isBlinkingOrPending =
+          blinkAvg > 0.16 ||
+          blinkRising ||
+          blinkResult.state === 'first_blink' ||
+          blinkResult.state === 'triggered';
+
+        let screenPos;
+        if (isBlinkingOrPending) {
+          if (!this.frozenPos) {
+            this.frozenPos = this._getPreBlinkPosition(now);
+          }
+          // Mantém congelado um pouco após abrir o olho para evitar pulo na abertura
+          this.freezeUntil = Math.max(this.freezeUntil, now + 140);
+          screenPos = this.frozenPos;
+        } else if (now < this.freezeUntil && this.frozenPos) {
+          screenPos = this.frozenPos;
+        } else {
+          this.frozenPos = null;
+          screenPos = this._mapToScreen(features);
+          this.posHistory.push({ t: now, pos: screenPos });
+          // Mantém histórico de ~300ms
+          while (this.posHistory.length > 2 && now - this.posHistory[0].t > 320) {
+            this.posHistory.shift();
+          }
         }
 
-        this._drawOverlay(features, blinkL, blinkR);
+        this._drawOverlay(features, blinkAvg);
 
         this.onFrame?.({
           faceFound: true,
@@ -397,13 +482,14 @@ export class EyeEngine {
           features,
           blinkL,
           blinkR,
+          blinkAvg,
           blinkEvent: blinkResult.event,
           blinkState: blinkResult.state,
           fps: this.fpsCounter.fps,
           isCalibrated: this.isCalibrated
         });
       } else {
-        this._drawOverlay(null, 0, 0);
+        this._drawOverlay(null, 0);
         this.onFrame?.({
           faceFound: false,
           fps: this.fpsCounter.fps,

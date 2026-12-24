@@ -219,7 +219,7 @@ function triggerEyeClick() {
 // --- Callback do Motor Ocular ---
 function handleEngineFrame(data) {
   telFps.textContent = data.fps ?? 0;
-  telCal.textContent = data.isCalibrated ? 'Calibrado (5 pts)' : 'Padrão (sem cal.)';
+  telCal.textContent = data.isCalibrated ? 'Calibrado (9 pts)' : 'Padrão (sem cal.)';
   telFace.textContent = data.faceFound ? 'Detectado' : 'Ausente';
 
   if (!data.faceFound) {
@@ -236,9 +236,9 @@ function handleEngineFrame(data) {
   barBlinkL.style.width = `${Math.min(100, data.blinkL * 100)}%`;
   barBlinkR.style.width = `${Math.min(100, data.blinkR * 100)}%`;
 
-  // Se estiver calibrando, coleta amostras
+  // Se estiver calibrando, coleta amostras (ignorando frames enquanto pisca!)
   if (calibration.active) {
-    calibration.collect(data.features);
+    calibration.collect(data.features, data.blinkAvg || 0);
     return;
   }
 
@@ -272,13 +272,17 @@ function handleEngineFrame(data) {
   }
 }
 
-// --- Calibração de 5 Pontos ---
+// --- Calibração de 9 Pontos (Grade 3x3) ---
 const CAL_POINTS = [
   { tx: 0.5, ty: 0.5 },
-  { tx: 0.12, ty: 0.16 },
-  { tx: 0.88, ty: 0.16 },
-  { tx: 0.88, ty: 0.84 },
-  { tx: 0.12, ty: 0.84 }
+  { tx: 0.1, ty: 0.14 },
+  { tx: 0.5, ty: 0.14 },
+  { tx: 0.9, ty: 0.14 },
+  { tx: 0.9, ty: 0.5 },
+  { tx: 0.9, ty: 0.86 },
+  { tx: 0.5, ty: 0.86 },
+  { tx: 0.1, ty: 0.86 },
+  { tx: 0.1, ty: 0.5 }
 ];
 
 const calibration = {
@@ -312,26 +316,37 @@ const calibration = {
     this.stepStartedAt = performance.now();
   },
 
-  collect(features) {
+  collect(features, blinkAvg = 0) {
     const elapsed = performance.now() - this.stepStartedAt;
-    // Espera 450ms para o usuário mover o olhar até o ponto
-    if (elapsed < 450) return;
+    // Espera 500ms para o usuário fixar o olhar no ponto e ignora frames durante piscadas
+    if (elapsed < 500 || blinkAvg > 0.18) return;
 
-    this.buffer.push({ fx: features.fx, fy: features.fy });
+    this.buffer.push({
+      eyeX: features.eyeX,
+      eyeY: features.eyeY,
+      yaw: features.yaw,
+      pitch: features.pitch
+    });
 
-    // Coleta 22 frames estáveis (~0.7s) e avança automaticamente
-    if (this.buffer.length >= 22) {
+    if (this.buffer.length >= 20) {
       this.commitStep();
     }
   },
 
   commitStep() {
     if (!this.active || this.buffer.length === 0) return;
-    const avgFx = this.buffer.reduce((s, v) => s + v.fx, 0) / this.buffer.length;
-    const avgFy = this.buffer.reduce((s, v) => s + v.fy, 0) / this.buffer.length;
+    const n = this.buffer.length;
+    const avg = (key) => this.buffer.reduce((s, v) => s + v[key], 0) / n;
     const pt = CAL_POINTS[this.step];
-    this.samples.push({ fx: avgFx, fy: avgFy, tx: pt.tx, ty: pt.ty });
-    playTone(580 + this.step * 70, 0.08, 'sine', 0.12);
+    this.samples.push({
+      eyeX: avg('eyeX'),
+      eyeY: avg('eyeY'),
+      yaw: avg('yaw'),
+      pitch: avg('pitch'),
+      tx: pt.tx,
+      ty: pt.ty
+    });
+    playTone(540 + this.step * 45, 0.08, 'sine', 0.12);
 
     this.step++;
     if (this.step >= CAL_POINTS.length) {
@@ -339,7 +354,7 @@ const calibration = {
       this.active = false;
       calOverlay.classList.add('hidden');
       statusText.textContent = ok
-        ? 'Calibrado com sucesso! Olhe e pisque 2x para selecionar.'
+        ? 'Calibrado (9 pts)! Olhe e pisque 2x para selecionar.'
         : 'Falha na calibração. Tente novamente mantendo boa luz.';
     } else {
       this._showStep();
