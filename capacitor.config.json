@@ -1,0 +1,8 @@
+{
+  "appId": "com.lucov2016.ocularlab",
+  "appName": "Ocular Lab",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

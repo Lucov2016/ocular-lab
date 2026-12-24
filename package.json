@@ -1,0 +1,16 @@
+{
+  "name": "ocular-lab",
+  "version": "1.0.0",
+  "description": "Protótipo de controle ocular e piscada dupla para Android e Web",
+  "scripts": {
+    "start": "node server.js",
+    "build": "echo Build estatico em www/ pronto"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

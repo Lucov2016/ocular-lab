@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>Ocular Lab — Protótipo de Controle pelo Olhar</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Cursor Ocular -->
+  <div id="eye-cursor" class="eye-cursor hidden" aria-hidden="true">
+    <div class="cursor-ring"></div>
+    <div class="cursor-dot"></div>
+    <div class="cursor-badge" id="cursor-badge"></div>
+  </div>
+
+  <!-- Barra Superior -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" id="status-dot"></span>
+      <div>
+        <h1>Ocular Lab</h1>
+        <p id="status-text">Aguardando câmera...</p>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="app" data-eye-target id="tab-app">
+        Modo App (Facilitador)
+      </button>
+      <button class="tab-btn" data-tab="game" data-eye-target id="tab-game">
+        Modo Jogo (Orbes)
+      </button>
+      <button class="tab-btn" data-tab="lab" data-eye-target id="tab-lab">
+        Laboratório & Ajustes
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button id="btn-start" class="btn primary">Iniciar Câmera</button>
+      <button id="btn-calibrate" class="btn secondary" disabled>Calibrar Olhar</button>
+    </div>
+  </header>
+
+  <!-- Conteúdo Principal -->
+  <main class="main-stage">
+    <!-- Banner de instrução inicial -->
+    <section id="welcome-banner" class="welcome-banner">
+      <div>
+        <h2>Olhe para apontar • Pisque 2x rápido para selecionar</h2>
+        <p>
+          Clique em <strong>Iniciar Câmera</strong>, faça a calibração rápida de 5 pontos e teste os dois modos abaixo.
+          Tudo roda localmente no seu navegador usando MediaPipe Face Landmarker.
+        </p>
+      </div>
+      <div class="blink-pill" id="blink-pill">
+        <span class="pill-label">Piscada Dupla:</span>
+        <strong id="blink-state-text">Inativo</strong>
+      </div>
+    </section>
+
+    <!-- ABA 1: MODO APP (FACILITADOR) -->
+    <section id="panel-app" class="tab-panel active">
+      <div class="app-grid">
+        <!-- Comunicação / Voz -->
+        <div class="card-group">
+          <h3>Comunicação Rápida (Fala em Voz Alta)</h3>
+          <div class="big-grid">
+            <button class="eye-card accent-blue" data-eye-target data-speak="Olá! Estou controlando esta tela apenas com os olhos.">
+              <span class="card-icon">👋</span>
+              <span class="card-title">Olá!</span>
+              <span class="card-sub">Falar saudação</span>
+            </button>
+            <button class="eye-card accent-green" data-eye-target data-speak="Sim, concordo com isso.">
+              <span class="card-icon">✅</span>
+              <span class="card-title">Sim</span>
+              <span class="card-sub">Confirmar</span>
+            </button>
+            <button class="eye-card accent-red" data-eye-target data-speak="Não, prefiro outra opção.">
+              <span class="card-icon">❌</span>
+              <span class="card-title">Não</span>
+              <span class="card-sub">Recusar</span>
+            </button>
+            <button class="eye-card accent-amber" data-eye-target data-speak="Preciso de ajuda por favor.">
+              <span class="card-icon">🔔</span>
+              <span class="card-title">Ajuda</span>
+              <span class="card-sub">Chamar atenção</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Controles de App / Ambiente -->
+        <div class="card-group">
+          <h3>Controles Simulados de App</h3>
+          <div class="big-grid">
+            <button class="eye-card toggle-card" data-eye-target data-toggle="luz">
+              <span class="card-icon">💡</span>
+              <span class="card-title">Luz Ambiente</span>
+              <span class="card-sub status-label">Desligada</span>
+            </button>
+            <button class="eye-card toggle-card" data-eye-target data-toggle="musica">
+              <span class="card-icon">🎵</span>
+              <span class="card-title">Som / Música</span>
+              <span class="card-sub status-label">Pausada</span>
+            </button>
+            <button class="eye-card" data-eye-target id="btn-counter">
+              <span class="card-icon">⚡</span>
+              <span class="card-title">Cliques Oculares</span>
+              <span class="card-sub" id="counter-label">0 seleções</span>
+            </button>
+            <button class="eye-card accent-purple" data-eye-target id="btn-go-game">
+              <span class="card-icon">🎮</span>
+              <span class="card-title">Ir para o Jogo</span>
+              <span class="card-sub">Testar mecânicas</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Log de Feedback -->
+      <div class="feedback-bar">
+        <span class="feedback-tag">ÚLTIMA AÇÃO</span>
+        <span id="app-feedback">Nenhuma ação ocular ainda. Olhe para um card e pisque duas vezes rapidamente.</span>
+      </div>
+    </section>
+
+    <!-- ABA 2: MODO JOGO (ORBES OCULARES) -->
+    <section id="panel-game" class="tab-panel">
+      <div class="game-hud">
+        <div class="hud-stat">
+          <span>Pontos</span>
+          <strong id="game-score">0</strong>
+        </div>
+        <div class="hud-stat">
+          <span>Combo</span>
+          <strong id="game-combo">x1</strong>
+        </div>
+        <div class="hud-stat">
+          <span>Capturados</span>
+          <strong id="game-hits">0</strong>
+        </div>
+        <div class="hud-legend">
+          <span class="legend-item"><i class="dot cyan"></i>Normal: olhe + pisque 2x</span>
+          <span class="legend-item"><i class="dot gold"></i>Dourado: +30 pts (rápido)</span>
+          <span class="legend-item"><i class="dot magenta"></i>Espectro: congela sob seu olhar!</span>
+        </div>
+        <button id="btn-game-toggle" class="btn primary" data-eye-target>Iniciar Jogo</button>
+      </div>
+
+      <div id="game-arena" class="game-arena">
+        <div class="arena-hint" id="arena-hint">
+          <h3>Caça-Orbes Ocular</h3>
+          <p>
+            Olhe para um orbe para travar a mira e <strong>pisque 2x</strong> para capturá-lo.<br />
+            Orbes <strong>Espectro (roxo)</strong> fogem pela tela, mas <em>congelam</em> enquanto você mantém o olhar neles!
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 3: LABORATÓRIO & AJUSTES -->
+    <section id="panel-lab" class="tab-panel">
+      <div class="lab-grid">
+        <div class="lab-card">
+          <h3>Motor de Rastreamento</h3>
+
+          <label class="control-row">
+            <span>Modo de Rastreamento</span>
+            <select id="ctrl-track-mode">
+              <option value="hybrid" selected>Híbrido (Olhos + Cabeça — Recomendado)</option>
+              <option value="eyes">Somente Olhos (Experimental)</option>
+              <option value="head">Somente Cabeça (Mais Estável)</option>
+            </select>
+          </label>
+
+          <label class="control-row">
+            <span>Suavização do Cursor (<strong id="val-smooth">0.65</strong>)</span>
+            <input type="range" id="ctrl-smooth" min="0.1" max="0.95" step="0.05" value="0.65" />
+          </label>
+
+          <label class="control-row">
+            <span>Sensibilidade da Piscada (<strong id="val-blink-thresh">0.42</strong>)</span>
+            <input type="range" id="ctrl-blink-thresh" min="0.2" max="0.75" step="0.02" value="0.42" />
+          </label>
+
+          <label class="control-row">
+            <span>Janela da Piscada Dupla (<strong id="val-blink-window">650 ms</strong>)</span>
+            <input type="range" id="ctrl-blink-window" min="350" max="1100" step="50" value="650" />
+          </label>
+
+          <label class="control-row checkbox-row">
+            <input type="checkbox" id="ctrl-snap" checked />
+            <span>Ativar "Ímã" nos botões (Snap-to-Target)</span>
+          </label>
+
+          <label class="control-row checkbox-row">
+            <input type="checkbox" id="ctrl-sound" checked />
+            <span>Sons de feedback (1ª piscada e clique)</span>
+          </label>
+
+          <label class="control-row checkbox-row">
+            <input type="checkbox" id="ctrl-mouse-sim" />
+            <span>Modo Simulação com Mouse (para testar sem câmera)</span>
+          </label>
+        </div>
+
+        <div class="lab-card">
+          <h3>Telemetria em Tempo Real</h3>
+          <div class="meter-group">
+            <div class="meter-label">
+              <span>Pálpebra Esquerda</span>
+              <span id="val-blink-l">0.00</span>
+            </div>
+            <div class="meter-bar"><div id="bar-blink-l" class="meter-fill"></div></div>
+          </div>
+
+          <div class="meter-group">
+            <div class="meter-label">
+              <span>Pálpebra Direita</span>
+              <span id="val-blink-r">0.00</span>
+            </div>
+            <div class="meter-bar"><div id="bar-blink-r" class="meter-fill"></div></div>
+          </div>
+
+          <div class="telemetry-stats">
+            <div><span>FPS</span><strong id="tel-fps">0</strong></div>
+            <div><span>Cursor X/Y</span><strong id="tel-xy">0, 0</strong></div>
+            <div><span>Calibração</span><strong id="tel-cal">Não calibrado</strong></div>
+            <div><span>Rosto</span><strong id="tel-face">Ausente</strong></div>
+          </div>
+
+          <p class="lab-note">
+            <strong>Dica de uso:</strong> Boa iluminação no rosto e manter a cabeça a ~50 cm da câmera aumentam muito a precisão.
+            Se o cursor estiver "nervoso", aumente a suavização ou use o modo Híbrido.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Preview Flutuante da Câmera -->
+  <aside class="camera-pip" id="camera-pip">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="overlay-canvas"></canvas>
+    <div class="pip-footer">
+      <span id="pip-status">Câmera off</span>
+      <button id="btn-toggle-pip" class="pip-btn" title="Minimizar/Expandir">_</button>
+    </div>
+  </aside>
+
+  <!-- Overlay de Calibração -->
+  <div id="calibration-overlay" class="calibration-overlay hidden">
+    <div class="cal-instructions">
+      <h2>Calibração Rápida (<span id="cal-step-num">1</span>/5)</h2>
+      <p>Olhe diretamente para o ponto brilhante e mantenha o olhar firme. A captura é automática (ou pressione <strong>Espaço</strong>).</p>
+      <button id="btn-cancel-cal" class="btn secondary">Cancelar</button>
+    </div>
+    <div id="cal-target" class="cal-target">
+      <div class="cal-progress-ring"></div>
+      <div class="cal-core"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
