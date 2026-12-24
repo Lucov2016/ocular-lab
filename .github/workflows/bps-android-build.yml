@@ -87,15 +87,34 @@ jobs:
               console.log("Permissao CAMERA adicionada ao AndroidManifest.xml");
             }
           '
+          # Atualizar versionCode e versionName com o numero do build para permitir upgrade limpo no Android
+          node -e '
+            const fs = require("fs");
+            const gradlePath = "android/app/build.gradle";
+            const buildNum = Number(process.env.BUILD_NUM || 1);
+            let g = fs.readFileSync(gradlePath, "utf8");
+            g = g.replace(/versionCode\s+\d+/, `versionCode ${buildNum}`);
+            g = g.replace(/versionName\s+"[^"]+"/, `versionName "1.0.${buildNum}"`);
+            fs.writeFileSync(gradlePath, g, "utf8");
+            console.log(`build.gradle atualizado: versionCode=${buildNum}, versionName=1.0.${buildNum}`);
+          '
           npx cap sync android
+        env:
+          BUILD_NUM: ${{ github.run_number }}
 
-      - name: Configurar assinatura via Secrets (se presentes)
+      - name: Configurar assinatura persistente (Debug/Release via Secrets)
         if: ${{ inputs.mode == 'build' || inputs.mode == 'both' }}
         env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.BPS_DEBUG_KEYSTORE_BASE64 }}
           KEYSTORE_BASE64: ${{ secrets.BPS_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.BPS_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.BPS_KEY_ALIAS }}
         run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+            echo "Assinatura debug persistente restaurada em ~/.android/debug.keystore"
+          fi
           if [ -n "$KEYSTORE_BASE64" ] && [ -d "android/app" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
             cat <<EOF > android/keystore.properties
