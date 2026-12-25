@@ -778,6 +778,199 @@ body {
   to { transform: scale(1.15); }
 }
 
+/* Modo Navegador Nativo Tela Cheia (fundo transparente para mostrar o WebView real atrás) */
+html.browser-active,
+body.browser-active {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+body.browser-active .topbar,
+body.browser-active .main-stage,
+body.browser-active .camera-pip {
+  display: none !important;
+}
+
+/* Navegador Home */
+.browser-home {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.browser-search-box {
+  display: flex;
+  gap: 10px;
+}
+
+.browser-search-box input,
+.drawer-url-row input {
+  flex: 1;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: var(--text);
+  font-size: 0.95rem;
+  outline: none;
+}
+
+.browser-search-box input:focus,
+.drawer-url-row input:focus {
+  border-color: var(--primary);
+}
+
+.browser-tip {
+  font-size: 0.86rem;
+  color: var(--muted);
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: 12px;
+  padding: 12px 14px;
+  line-height: 1.45;
+}
+
+.lab-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 4px 0;
+}
+
+/* Mira Discreta & Invisível */
+.eye-cursor.discreet .cursor-ring {
+  border-width: 1.5px;
+  box-shadow: none;
+}
+
+.eye-cursor.discreet .cursor-dot {
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+}
+
+.eye-cursor.invisible-mode {
+  opacity: 0 !important;
+}
+
+/* Botão Flutuante (FAB) no canto da tela */
+.browser-fab {
+  position: fixed;
+  right: 14px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1.5px solid rgba(56, 189, 248, 0.6);
+  color: #fff;
+  font-size: 1.35rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  z-index: 400;
+  cursor: pointer;
+}
+
+.browser-fab.paused {
+  border-color: rgba(148, 163, 184, 0.5);
+  opacity: 0.65;
+}
+
+.browser-fab.hidden {
+  display: none;
+}
+
+/* Toast discreto de gesto de mão */
+.gesture-toast {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(11, 16, 32, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: var(--primary);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  z-index: 410;
+  pointer-events: none;
+}
+
+.gesture-toast.hidden {
+  display: none;
+}
+
+/* Painel Rápido (Drawer) do Navegador */
+.browser-drawer {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 11, 22, 0.72);
+  backdrop-filter: blur(6px);
+  z-index: 450;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+.browser-drawer.hidden {
+  display: none;
+}
+
+.drawer-sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 85dvh;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.drawer-url-row,
+.drawer-nav-row {
+  display: flex;
+  gap: 8px;
+}
+
+.drawer-nav-row .btn {
+  flex: 1;
+  padding: 9px 6px;
+  font-size: 0.82rem;
+}
+
+.drawer-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.drawer-toggles .btn {
+  padding: 10px 8px;
+  font-size: 0.8rem;
+}
+
+.drawer-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
 /* Modal de Atualização In-App */
 .update-row {
   display: flex;

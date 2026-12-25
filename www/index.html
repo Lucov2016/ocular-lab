@@ -27,13 +27,16 @@
 
     <nav class="mode-tabs" role="tablist">
       <button class="tab-btn active" data-tab="app" data-eye-target id="tab-app">
-        Modo App (Facilitador)
+        App
+      </button>
+      <button class="tab-btn" data-tab="browser" data-eye-target id="tab-browser">
+        Navegador
       </button>
       <button class="tab-btn" data-tab="game" data-eye-target id="tab-game">
-        Modo Jogo (Orbes)
+        Jogo
       </button>
       <button class="tab-btn" data-tab="lab" data-eye-target id="tab-lab">
-        Laboratório & Ajustes
+        Ajustes
       </button>
     </nav>
 
@@ -125,7 +128,51 @@
       </div>
     </section>
 
-    <!-- ABA 2: MODO JOGO (ORBES OCULARES) -->
+    <!-- ABA 2: MODO NAVEGADOR LIVRE -->
+    <section id="panel-browser" class="tab-panel">
+      <div class="browser-home">
+        <div class="browser-search-box">
+          <input
+            type="text"
+            id="browser-home-url"
+            placeholder="Digite um site (ex: youtube.com) ou pesquise no Google..."
+            autocomplete="off"
+          />
+          <button id="btn-browser-open" class="btn primary" data-eye-target>Abrir</button>
+        </div>
+
+        <p class="browser-tip">
+          Abre qualquer site em tela cheia no Android. Use <strong>olhos + piscada dupla</strong> para clicar,
+          <strong>☝️ 1 dedo esticado</strong> para rolar a tela no ar, <strong>🤏 pinça</strong> para zoom,
+          ou toque normalmente com o dedo!
+        </p>
+
+        <div class="big-grid browser-bookmarks">
+          <button class="eye-card" data-eye-target data-open-url="https://www.google.com">
+            <span class="card-icon">🔍</span>
+            <span class="card-title">Google</span>
+            <span class="card-sub">Pesquisar na web</span>
+          </button>
+          <button class="eye-card" data-eye-target data-open-url="https://m.youtube.com">
+            <span class="card-icon">▶️</span>
+            <span class="card-title">YouTube</span>
+            <span class="card-sub">Vídeos</span>
+          </button>
+          <button class="eye-card" data-eye-target data-open-url="https://pt.m.wikipedia.org">
+            <span class="card-icon">📚</span>
+            <span class="card-title">Wikipédia</span>
+            <span class="card-sub">Leitura livre</span>
+          </button>
+          <button class="eye-card" data-eye-target data-open-url="https://g1.globo.com">
+            <span class="card-icon">📰</span>
+            <span class="card-title">Notícias</span>
+            <span class="card-sub">Portal G1</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 3: MODO JOGO (ORBES OCULARES) -->
     <section id="panel-game" class="tab-panel">
       <div class="game-hud">
         <div class="hud-stat">
@@ -203,6 +250,29 @@
             <input type="checkbox" id="ctrl-mouse-sim" />
             <span>Modo Simulação com Mouse (para testar sem câmera)</span>
           </label>
+
+          <hr class="lab-divider" />
+          <h4>Aparência da Mira</h4>
+
+          <label class="control-row">
+            <span>Tamanho da Mira (<strong id="val-cursor-size">30 px</strong>)</span>
+            <input type="range" id="ctrl-cursor-size" min="12" max="64" step="2" value="30" />
+          </label>
+
+          <label class="control-row">
+            <span>Opacidade da Mira (<strong id="val-cursor-opacity">75%</strong>)</span>
+            <input type="range" id="ctrl-cursor-opacity" min="0" max="100" step="5" value="75" />
+          </label>
+
+          <label class="control-row checkbox-row">
+            <input type="checkbox" id="ctrl-cursor-discreet" checked />
+            <span>Modo Discreto (ponto minimalista)</span>
+          </label>
+
+          <label class="control-row checkbox-row">
+            <input type="checkbox" id="ctrl-cursor-hidden" />
+            <span>Ocultar Mira Totalmente (invisível, mas ativo)</span>
+          </label>
         </div>
 
         <div class="lab-card">
@@ -264,6 +334,56 @@
     <div id="cal-target" class="cal-target">
       <div class="cal-progress-ring"></div>
       <div class="cal-core"></div>
+    </div>
+  </div>
+
+  <!-- Botão Flutuante de Atalho (FAB) + Painel Rápido do Navegador -->
+  <div id="gesture-toast" class="gesture-toast hidden"></div>
+
+  <button id="browser-fab" class="browser-fab hidden" title="Atalhos do Controle Ocular" data-eye-target>
+    👁️
+  </button>
+
+  <div id="browser-drawer" class="browser-drawer hidden" role="dialog" aria-modal="true">
+    <div class="drawer-sheet">
+      <div class="drawer-header">
+        <strong>Controle Ocular • Navegador</strong>
+        <button id="btn-drawer-close" class="btn secondary">Fechar</button>
+      </div>
+
+      <div class="drawer-url-row">
+        <input type="text" id="drawer-url-input" placeholder="URL ou busca..." autocomplete="off" />
+        <button id="btn-drawer-go" class="btn primary">Ir</button>
+      </div>
+
+      <div class="drawer-nav-row">
+        <button id="btn-nav-back" class="btn secondary">◀ Voltar</button>
+        <button id="btn-nav-fwd" class="btn secondary">Avançar ▶</button>
+        <button id="btn-nav-reload" class="btn secondary">↻</button>
+        <button id="btn-nav-exit" class="btn secondary">🏠 Sair</button>
+      </div>
+
+      <div class="drawer-toggles">
+        <button id="btn-fab-toggle-eye" class="btn primary">Controle Ocular: ON</button>
+        <button id="btn-fab-toggle-hand" class="btn secondary">Gestos de Mão: OFF</button>
+        <button id="btn-fab-watch-mode" class="btn secondary">Só Assistir (Pausar Clique): OFF</button>
+        <button id="btn-fab-calibrate" class="btn secondary">🎯 Calibrar Olhar (9 pts)</button>
+      </div>
+
+      <div class="drawer-sliders">
+        <label class="control-row">
+          <span>Tamanho da Mira (<strong id="fab-val-size">30 px</strong>)</span>
+          <input type="range" id="fab-cursor-size" min="12" max="64" step="2" value="30" />
+        </label>
+        <label class="control-row">
+          <span>Opacidade da Mira (<strong id="fab-val-opacity">75%</strong>)</span>
+          <input type="range" id="fab-cursor-opacity" min="0" max="100" step="5" value="75" />
+        </label>
+        <label class="control-row checkbox-row">
+          <input type="checkbox" id="fab-cursor-hidden" />
+          <span>Esconder Mira Totalmente (invisível)</span>
+        </label>
+      </div>
     </div>
   </div>
 

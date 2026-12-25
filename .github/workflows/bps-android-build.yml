@@ -73,6 +73,12 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          # Copiar plugin nativo EyeBrowser (WebView real + gestos/toques)
+          if [ -d "native-android" ]; then
+            mkdir -p android/app/src/main/java/com/lucov2016/ocularlab
+            cp native-android/*.java android/app/src/main/java/com/lucov2016/ocularlab/
+            echo "Plugin nativo EyeBrowserPlugin copiado para android/"
+          fi
           # Garantir permissao de camera frontal no AndroidManifest.xml
           node -e '
             const fs = require("fs");

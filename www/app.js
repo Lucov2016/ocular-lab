@@ -1,4 +1,5 @@
 import { EyeEngine } from './eyeEngine.js';
+import { HandEngine } from './handEngine.js';
 
 // --- Áudio Sintetizado (Web Audio API, sem arquivos externos) ---
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -77,6 +78,25 @@ let snapEnabled = true;
 let mouseSimEnabled = false;
 let currentHoverTarget = null;
 let clickCounter = 0;
+let lastCursorPos = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+// Estado do Navegador & Mira Discreta
+const EyeBrowser = window.Capacitor?.Plugins?.EyeBrowser || null;
+let browserOpen = false;
+let drawerOpen = false;
+let watchOnlyMode = false;
+let cursorConfig = {
+  size: 30,
+  opacity: 0.75,
+  discreet: true,
+  hidden: false
+};
+
+// Motor de Gestos de Mão (1 dedo = scroll, pinça = zoom)
+const handEngine = new HandEngine({
+  videoEl: document.getElementById('webcam'),
+  onGesture: handleHandGesture
+});
 
 // --- Motor Ocular ---
 const engine = new EyeEngine({
@@ -200,6 +220,7 @@ function findTargetAt(x, y) {
 }
 
 function updateCursorAndHover(x, y) {
+  lastCursorPos = { x, y };
   cursorEl.classList.remove('hidden');
 
   const hit = findTargetAt(x, y);
@@ -227,12 +248,23 @@ function updateCursorAndHover(x, y) {
 }
 
 function triggerEyeClick() {
+  // No modo Só Assistir, ignora cliques por piscada dupla no site (mas permite clicar no FAB)
+  if (browserOpen && !drawerOpen && watchOnlyMode && currentHoverTarget !== browserFab) {
+    return;
+  }
+
   playTone(740, 0.11, 'sine', 0.16);
   cursorEl.classList.add('clicked');
   setTimeout(() => cursorEl.classList.remove('clicked'), 240);
 
   if (currentHoverTarget) {
     currentHoverTarget.click();
+    return;
+  }
+
+  // Se o navegador nativo está aberto e o usuário piscou 2x sobre a página, envia toque real!
+  if (browserOpen && !drawerOpen && EyeBrowser) {
+    EyeBrowser.tapAt({ x: lastCursorPos.x, y: lastCursorPos.y });
   }
 }
 
@@ -757,3 +789,258 @@ loadLocalBuildInfo().then(() => {
     setTimeout(() => checkForAppUpdate(false), 1800);
   }
 });
+
+// --- APARÊNCIA DA MIRA (DISCRETA / TAMANHO / OPACIDADE / INVISÍVEL) ---
+const ctrlCursorSize = document.getElementById('ctrl-cursor-size');
+const ctrlCursorOpacity = document.getElementById('ctrl-cursor-opacity');
+const ctrlCursorDiscreet = document.getElementById('ctrl-cursor-discreet');
+const ctrlCursorHidden = document.getElementById('ctrl-cursor-hidden');
+const valCursorSize = document.getElementById('val-cursor-size');
+const valCursorOpacity = document.getElementById('val-cursor-opacity');
+
+const fabCursorSize = document.getElementById('fab-cursor-size');
+const fabCursorOpacity = document.getElementById('fab-cursor-opacity');
+const fabCursorHidden = document.getElementById('fab-cursor-hidden');
+const fabValSize = document.getElementById('fab-val-size');
+const fabValOpacity = document.getElementById('fab-val-opacity');
+
+function applyCursorAppearance() {
+  const half = cursorConfig.size / 2;
+  cursorEl.style.width = `${cursorConfig.size}px`;
+  cursorEl.style.height = `${cursorConfig.size}px`;
+  cursorEl.style.marginLeft = `${-half}px`;
+  cursorEl.style.marginTop = `${-half}px`;
+  cursorEl.style.opacity = cursorConfig.hidden ? '0' : String(cursorConfig.opacity);
+  cursorEl.classList.toggle('discreet', cursorConfig.discreet);
+  cursorEl.classList.toggle('invisible-mode', cursorConfig.hidden);
+
+  // Sincroniza sliders da aba Ajustes e do Painel Flutuante
+  ctrlCursorSize.value = fabCursorSize.value = cursorConfig.size;
+  valCursorSize.textContent = fabValSize.textContent = `${cursorConfig.size} px`;
+
+  const opPct = Math.round(cursorConfig.opacity * 100);
+  ctrlCursorOpacity.value = fabCursorOpacity.value = opPct;
+  valCursorOpacity.textContent = fabValOpacity.textContent = `${opPct}%`;
+
+  ctrlCursorDiscreet.checked = cursorConfig.discreet;
+  ctrlCursorHidden.checked = fabCursorHidden.checked = cursorConfig.hidden;
+}
+
+[ctrlCursorSize, fabCursorSize].forEach((el) =>
+  el.addEventListener('input', () => {
+    cursorConfig.size = parseInt(el.value, 10);
+    applyCursorAppearance();
+  })
+);
+
+[ctrlCursorOpacity, fabCursorOpacity].forEach((el) =>
+  el.addEventListener('input', () => {
+    cursorConfig.opacity = parseInt(el.value, 10) / 100;
+    applyCursorAppearance();
+  })
+);
+
+ctrlCursorDiscreet.addEventListener('change', () => {
+  cursorConfig.discreet = ctrlCursorDiscreet.checked;
+  applyCursorAppearance();
+});
+
+[ctrlCursorHidden, fabCursorHidden].forEach((el) =>
+  el.addEventListener('change', () => {
+    cursorConfig.hidden = el.checked;
+    applyCursorAppearance();
+  })
+);
+
+applyCursorAppearance();
+
+// --- MODO NAVEGADOR LIVRE + BOTÃO FLUTUANTE (FAB) + GESTOS DE MÃO ---
+const browserHomeUrl = document.getElementById('browser-home-url');
+const btnBrowserOpen = document.getElementById('btn-browser-open');
+const browserFab = document.getElementById('browser-fab');
+const browserDrawer = document.getElementById('browser-drawer');
+const gestureToast = document.getElementById('gesture-toast');
+
+const btnDrawerClose = document.getElementById('btn-drawer-close');
+const drawerUrlInput = document.getElementById('drawer-url-input');
+const btnDrawerGo = document.getElementById('btn-drawer-go');
+const btnNavBack = document.getElementById('btn-nav-back');
+const btnNavFwd = document.getElementById('btn-nav-fwd');
+const btnNavReload = document.getElementById('btn-nav-reload');
+const btnNavExit = document.getElementById('btn-nav-exit');
+
+const btnFabToggleEye = document.getElementById('btn-fab-toggle-eye');
+const btnFabToggleHand = document.getElementById('btn-fab-toggle-hand');
+const btnFabWatchMode = document.getElementById('btn-fab-watch-mode');
+const btnFabCalibrate = document.getElementById('btn-fab-calibrate');
+
+function syncBrowserPassthrough() {
+  if (!EyeBrowser || !browserOpen) return;
+  if (drawerOpen || calibration.active) {
+    EyeBrowser.setPassthrough({ enabled: false, left: 0, top: 0, right: 0, bottom: 0 });
+  } else {
+    const r = browserFab.getBoundingClientRect();
+    EyeBrowser.setPassthrough({
+      enabled: true,
+      left: r.left - 8,
+      top: r.top - 8,
+      right: r.right + 8,
+      bottom: r.bottom + 8
+    });
+  }
+}
+
+async function openBrowserUrl(url) {
+  const targetUrl = (url || '').trim() || 'https://www.google.com';
+  if (!EyeBrowser) {
+    // Fallback quando aberto no navegador do PC
+    window.open(
+      targetUrl.startsWith('http') ? targetUrl : `https://www.google.com/search?q=${encodeURIComponent(targetUrl)}`,
+      '_blank'
+    );
+    return;
+  }
+
+  browserOpen = true;
+  drawerOpen = false;
+  document.documentElement.classList.add('browser-active');
+  document.body.classList.add('browser-active');
+  browserFab.classList.remove('hidden');
+  browserDrawer.classList.add('hidden');
+  drawerUrlInput.value = targetUrl;
+
+  const res = await EyeBrowser.open({ url: targetUrl });
+  if (res?.url) drawerUrlInput.value = res.url;
+  setTimeout(syncBrowserPassthrough, 120);
+}
+
+async function closeBrowserMode() {
+  browserOpen = false;
+  drawerOpen = false;
+  document.documentElement.classList.remove('browser-active');
+  document.body.classList.remove('browser-active');
+  browserFab.classList.add('hidden');
+  browserDrawer.classList.add('hidden');
+  gestureToast.classList.add('hidden');
+  if (EyeBrowser) {
+    await EyeBrowser.close();
+  }
+}
+
+function setDrawerVisible(visible) {
+  drawerOpen = visible;
+  browserDrawer.classList.toggle('hidden', !visible);
+  btnFabToggleEye.textContent = engine.running ? 'Controle Ocular: ON' : 'Controle Ocular: OFF';
+  btnFabToggleHand.textContent = handEngine.enabled ? 'Gestos de Mão: ON' : 'Gestos de Mão: OFF';
+  btnFabWatchMode.textContent = watchOnlyMode ? 'Só Assistir: ON' : 'Só Assistir: OFF';
+  syncBrowserPassthrough();
+}
+
+btnBrowserOpen.addEventListener('click', () => openBrowserUrl(browserHomeUrl.value));
+browserHomeUrl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') openBrowserUrl(browserHomeUrl.value);
+});
+
+document.querySelectorAll('[data-open-url]').forEach((btn) => {
+  btn.addEventListener('click', () => openBrowserUrl(btn.dataset.openUrl));
+});
+
+browserFab.addEventListener('click', () => setDrawerVisible(!drawerOpen));
+btnDrawerClose.addEventListener('click', () => setDrawerVisible(false));
+
+btnDrawerGo.addEventListener('click', async () => {
+  if (EyeBrowser && drawerUrlInput.value.trim()) {
+    await EyeBrowser.loadUrl({ url: drawerUrlInput.value.trim() });
+    setDrawerVisible(false);
+  }
+});
+
+drawerUrlInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') btnDrawerGo.click();
+});
+
+btnNavBack.addEventListener('click', () => EyeBrowser?.goBack());
+btnNavFwd.addEventListener('click', () => EyeBrowser?.goForward());
+btnNavReload.addEventListener('click', () => {
+  EyeBrowser?.reload();
+  setDrawerVisible(false);
+});
+btnNavExit.addEventListener('click', () => closeBrowserMode());
+
+btnFabToggleEye.addEventListener('click', async () => {
+  await btnStart.click();
+  setTimeout(() => {
+    browserFab.classList.toggle('paused', !engine.running);
+    btnFabToggleEye.textContent = engine.running ? 'Controle Ocular: ON' : 'Controle Ocular: OFF';
+  }, 300);
+});
+
+btnFabToggleHand.addEventListener('click', async () => {
+  if (!engine.running) {
+    statusText.textContent = 'Inicie o Controle Ocular primeiro para usar Gestos de Mão.';
+    btnFabToggleHand.textContent = 'Ligue o Controle Ocular primeiro';
+    return;
+  }
+  if (handEngine.enabled) {
+    handEngine.disable();
+    btnFabToggleHand.textContent = 'Gestos de Mão: OFF';
+  } else {
+    btnFabToggleHand.textContent = 'Carregando IA de mão...';
+    await handEngine.enable();
+    btnFabToggleHand.textContent = 'Gestos de Mão: ON';
+  }
+});
+
+btnFabWatchMode.addEventListener('click', () => {
+  watchOnlyMode = !watchOnlyMode;
+  btnFabWatchMode.textContent = watchOnlyMode ? 'Só Assistir: ON' : 'Só Assistir: OFF';
+});
+
+btnFabCalibrate.addEventListener('click', () => {
+  setDrawerVisible(false);
+  if (engine.running) {
+    calibration.start();
+    syncBrowserPassthrough();
+  }
+});
+
+if (EyeBrowser) {
+  EyeBrowser.addListener('pageChanged', (info) => {
+    if (info?.url) drawerUrlInput.value = info.url;
+  });
+}
+
+// Re-sincroniza passthrough quando a calibração termina
+const origCalCancel = calibration.cancel.bind(calibration);
+calibration.cancel = () => {
+  origCalCancel();
+  syncBrowserPassthrough();
+};
+const origCalCommit = calibration.commitStep.bind(calibration);
+calibration.commitStep = () => {
+  origCalCommit();
+  if (!calibration.active) syncBrowserPassthrough();
+};
+
+// Handler de Gestos de Mão (1 dedo = scroll aéreo, pinça = zoom)
+function handleHandGesture(g) {
+  if (g.type === 'scroll') {
+    gestureToast.textContent = '☝️ Rolando página no ar';
+    gestureToast.classList.remove('hidden');
+    if (g.scrollDelta !== 0) {
+      if (browserOpen && EyeBrowser) {
+        EyeBrowser.scrollBy({ dx: 0, dy: g.scrollDelta });
+      } else {
+        window.scrollBy({ top: g.scrollDelta, behavior: 'instant' });
+      }
+    }
+  } else if (g.type === 'pinch') {
+    gestureToast.textContent = '🤏 Zoom (Pinça)';
+    gestureToast.classList.remove('hidden');
+    if (g.zoomDelta !== 0 && browserOpen && EyeBrowser) {
+      EyeBrowser.adjustZoom({ delta: g.zoomDelta });
+    }
+  } else {
+    gestureToast.classList.add('hidden');
+  }
+}
