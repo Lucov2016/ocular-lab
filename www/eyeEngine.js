@@ -476,8 +476,8 @@ export class EyeEngine {
   }
 
   _getPreBlinkPosition(now) {
-    // Busca a posição estável ~130ms atrás (antes da pálpebra começar a fechar)
-    const targetTime = now - 130;
+    // Busca a posição limpa ~220ms atrás (bem antes da pálpebra começar a descer em 15-30 FPS)
+    const targetTime = now - 220;
     for (let i = this.posHistory.length - 1; i >= 0; i--) {
       if (this.posHistory[i].t <= targetTime) {
         return this.posHistory[i].pos;
@@ -591,7 +591,7 @@ export class EyeEngine {
         const blinkL = blendMap.eyeBlinkLeft || 0;
         const blinkR = blendMap.eyeBlinkRight || 0;
         const blinkAvg = (blinkL + blinkR) * 0.5;
-        const blinkRising = blinkAvg - this.prevBlinkAvg > 0.06;
+        const blinkRising = blinkAvg - this.prevBlinkAvg > 0.035;
         this.prevBlinkAvg = blinkAvg;
 
         const matrixData = results.facialTransformationMatrixes?.[0]?.data || null;
@@ -603,22 +603,30 @@ export class EyeEngine {
           windowMs: this.blinkWindowMs
         });
 
-        // ANTI-SALTO NA PISCADA:
-        // Assim que a pálpebra começa a mexer (> 0.16) ou durante a sequência de piscada dupla,
-        // trava a mira na posição estável de ~130ms ATRÁS (antes de começar a piscar)!
-        const isBlinkingOrPending =
-          blinkAvg > 0.16 ||
-          blinkRising ||
-          blinkResult.state === 'first_blink' ||
-          blinkResult.state === 'triggered';
+        // ANTI-AUTO-SABOTAGEM NA PISCADA:
+        // 1. Assim que a pálpebra dá o primeiro sinal de fechamento (> 0.10 ou subindo),
+        //    congela IMEDIATAMENTE na posição limpa de ~220ms ATRÁS (antes de piscar).
+        // 2. Mantém 100% imóvel durante a 1ª piscada, o intervalo entre piscadas (first_blink) e a 2ª piscada.
+        // 3. Assim que a 2ª piscada dispara o clique e o olho reabre (< 0.12), DESTRAVA IMEDIATAMENTE
+        //    para você já poder olhar para o próximo ponto sem atraso!
+        const eyelidMoving = blinkAvg > 0.10 || blinkRising;
+        const waitingSecondBlink = blinkResult.state === 'first_blink';
 
         let screenPos;
-        if (isBlinkingOrPending) {
+        if (blinkResult.event === 'double_blink') {
+          // Garante que o clique cai na posição pré-piscada e prepara destravamento imediato
+          screenPos = this.frozenPos || this._getPreBlinkPosition(now);
+          this.frozenPos = null;
+          this.freezeUntil = now + 70;
+          this.posHistory = [];
+          this.filterX.reset();
+          this.filterY.reset();
+        } else if (eyelidMoving || waitingSecondBlink) {
           if (!this.frozenPos) {
             this.frozenPos = this._getPreBlinkPosition(now);
           }
-          // Mantém congelado um pouco após abrir o olho para evitar pulo na abertura
-          this.freezeUntil = Math.max(this.freezeUntil, now + 140);
+          // Pequena folga apenas enquanto a pálpebra termina de reabrir
+          this.freezeUntil = Math.max(this.freezeUntil, now + 80);
           screenPos = this.frozenPos;
         } else if (now < this.freezeUntil && this.frozenPos) {
           screenPos = this.frozenPos;
@@ -626,8 +634,8 @@ export class EyeEngine {
           this.frozenPos = null;
           screenPos = this._mapToScreen(features);
           this.posHistory.push({ t: now, pos: screenPos });
-          // Mantém histórico de ~300ms
-          while (this.posHistory.length > 2 && now - this.posHistory[0].t > 320) {
+          // Mantém histórico limpo de ~450ms
+          while (this.posHistory.length > 2 && now - this.posHistory[0].t > 450) {
             this.posHistory.shift();
           }
         }
