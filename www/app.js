@@ -282,7 +282,7 @@ function handleEngineFrame(data) {
     return;
   }
 
-  pipStatus.textContent = `${data.fps} FPS • ${(data.zoom || 1).toFixed(1)}×`;
+  pipStatus.textContent = `${data.fps} FPS • ${(data.zoom || 1).toFixed(1)}×${data.roiLocked ? ' 🔒' : ''}`;
 
   // Medidores de piscada
   valBlinkL.textContent = data.blinkL.toFixed(2);
@@ -383,6 +383,10 @@ const calibration = {
     this.step = 0;
     this.samples = [];
     this.buffer = [];
+    if (!recenterOnly) {
+      // Trava o recorte do Auto-Zoom na geometria exata da calibração!
+      engine.lockRoiForCalibration();
+    }
     const calTitle = document.getElementById('cal-title');
     const calDesc = document.getElementById('cal-desc');
     if (recenterOnly) {

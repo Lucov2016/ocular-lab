@@ -156,9 +156,11 @@ export class EyeEngine {
     this.blinkThreshold = 0.42;
     this.blinkWindowMs = 650;
 
-    // Crop regional / Auto-Zoom com acompanhamento suave dos olhos
-    this.autoFollowZoom = true; // Liga o acompanhamento automático com zoom seguro nos olhos/rosto
-    this.roi = { cx: 0.5, cy: 0.5, scale: 1.0 }; // scale 1.0 = aberto, 0.48 = ~2.1x zoom
+    // Crop regional / Auto-Zoom com trava de calibração (evita distorcer yaw/pitch após calibrar!)
+    this.autoFollowZoom = true;
+    this.roi = { cx: 0.5, cy: 0.5, scale: 1.0 };
+    this.roiLocked = false; // Trava o recorte ao iniciar calibração para manter geometria 100% fiel
+    this.lockedRoi = null;
     this.missedFrames = 0;
 
     this.cropZoom = 1.0; // Usado quando autoFollowZoom = false (modo manual)
@@ -261,16 +263,26 @@ export class EyeEngine {
     };
   }
 
+  lockRoiForCalibration() {
+    this.roiLocked = true;
+    this.lockedRoi = { ...this.roi };
+  }
+
+  unlockRoi() {
+    this.roiLocked = false;
+    this.lockedRoi = null;
+  }
+
   _rawFeatureArray(f, applyDrift = false) {
     const src = applyDrift ? this._applyDriftOffset(f) : f;
     if (this.trackMode === 'eyes') {
-      return [src.eyeX, src.eyeY, src.eyeX * src.eyeX, src.eyeY * src.eyeY];
+      return [src.eyeX, src.eyeY];
     }
     if (this.trackMode === 'head') {
-      return [src.yaw, src.pitch, src.yaw * src.yaw, src.pitch * src.pitch];
+      return [src.yaw, src.pitch];
     }
-    // Híbrido: olho + cabeça + termo quadrático vertical
-    return [src.eyeX, src.eyeY, src.yaw, src.pitch, src.pitch * src.pitch];
+    // Híbrido limpo (sem termo quadrático que causa overfitting fora dos pontos)
+    return [src.eyeX, src.eyeY, src.yaw, src.pitch];
   }
 
   _standardizedVector(f, applyDrift = false) {
@@ -312,10 +324,10 @@ export class EyeEngine {
     }
     this.calStats = { mean, std };
 
-    // 2. Regressão Ridge padronizada
+    // 2. Regressão Ridge padronizada (regularização firme para nunca distorcer fora dos 9 pontos)
     const fn = (s) => this._standardizedVector(s, false);
-    const wx = fitRidge(samples, fn, 'tx', 0.12);
-    const wy = fitRidge(samples, fn, 'ty', 0.12);
+    const wx = fitRidge(samples, fn, 'tx', 0.25);
+    const wy = fitRidge(samples, fn, 'ty', 0.25);
     if (!wx || !wy) return { ok: false, accuracyPct: 0 };
 
     this.calX = wx;
@@ -512,7 +524,9 @@ export class EyeEngine {
   }
 
   _updateAutoFollowROI(landmarks, cropRect, vw, vh) {
-    if (!this.autoFollowZoom) return;
+    // Se o ROI está travado pela calibração, NÃO move o recorte!
+    // Mover o crop após calibrar altera o centro óptico da câmera virtual do MediaPipe e destrói yaw/pitch!
+    if (!this.autoFollowZoom || this.roiLocked) return;
 
     const ox = cropRect ? cropRect.sx : 0;
     const oy = cropRect ? cropRect.sy : 0;
@@ -663,30 +677,24 @@ export class EyeEngine {
           windowMs: this.blinkWindowMs
         });
 
-        // ANTI-AUTO-SABOTAGEM NA PISCADA:
-        // 1. Assim que a pálpebra dá o primeiro sinal de fechamento (> 0.10 ou subindo),
-        //    congela IMEDIATAMENTE na posição limpa de ~220ms ATRÁS (antes de piscar).
-        // 2. Mantém 100% imóvel durante a 1ª piscada, o intervalo entre piscadas (first_blink) e a 2ª piscada.
-        // 3. Assim que a 2ª piscada dispara o clique e o olho reabre (< 0.12), DESTRAVA IMEDIATAMENTE
-        //    para você já poder olhar para o próximo ponto sem atraso!
+        // ANTI-AUTO-SABOTAGEM NA PISCADA (retomada limpa):
+        // 1. Trava assim que a pálpebra começa a mexer (> 0.10 ou subindo), usando posição de ~220ms antes.
+        // 2. Mantém travado durante 1ª piscada, intervalo first_blink e 2ª piscada.
+        // 3. No disparo do double_blink, NÃO reseta o filtro (evita absorver frame sujo da pálpebra abrindo):
+        //    aguarda os olhos abrirem completamente (< 0.09) e retoma suavemente!
         const eyelidMoving = blinkAvg > 0.10 || blinkRising;
         const waitingSecondBlink = blinkResult.state === 'first_blink';
 
         let screenPos;
         if (blinkResult.event === 'double_blink') {
-          // Garante que o clique cai na posição pré-piscada e prepara destravamento imediato
           screenPos = this.frozenPos || this._getPreBlinkPosition(now);
-          this.frozenPos = null;
-          this.freezeUntil = now + 70;
+          this.freezeUntil = now + 120;
           this.posHistory = [];
-          this.filterX.reset();
-          this.filterY.reset();
         } else if (eyelidMoving || waitingSecondBlink) {
           if (!this.frozenPos) {
             this.frozenPos = this._getPreBlinkPosition(now);
           }
-          // Pequena folga apenas enquanto a pálpebra termina de reabrir
-          this.freezeUntil = Math.max(this.freezeUntil, now + 80);
+          this.freezeUntil = Math.max(this.freezeUntil, now + 90);
           screenPos = this.frozenPos;
         } else if (now < this.freezeUntil && this.frozenPos) {
           screenPos = this.frozenPos;
@@ -694,7 +702,6 @@ export class EyeEngine {
           this.frozenPos = null;
           screenPos = this._mapToScreen(features);
           this.posHistory.push({ t: now, pos: screenPos });
-          // Mantém histórico limpo de ~450ms
           while (this.posHistory.length > 2 && now - this.posHistory[0].t > 450) {
             this.posHistory.shift();
           }
@@ -714,12 +721,13 @@ export class EyeEngine {
           blinkState: blinkResult.state,
           fps: this.fpsCounter.fps,
           zoom: cropRect ? cropRect.zoom : 1.0,
+          roiLocked: this.roiLocked,
           isCalibrated: this.isCalibrated
         });
       } else {
         this.missedFrames++;
-        // Se perder o rosto por ~6 frames, abre o zoom suavemente para reencontrar na hora
-        if (this.autoFollowZoom && this.missedFrames >= 6) {
+        // Se NÃO estiver travado pela calibração e perder o rosto, abre o zoom para reencontrar
+        if (this.autoFollowZoom && !this.roiLocked && this.missedFrames >= 6) {
           this.roi.scale = Math.min(1.0, this.roi.scale + 0.12);
           this.roi.cx += (0.5 - this.roi.cx) * 0.15;
           this.roi.cy += (0.5 - this.roi.cy) * 0.15;
