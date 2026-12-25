@@ -122,10 +122,19 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.BPS_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.BPS_KEY_ALIAS }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p ~/.android
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
-            echo "Assinatura debug persistente restaurada em ~/.android/debug.keystore"
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ] && [ -d "android/app" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > android/app/debug-fixed.keystore
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let g = fs.readFileSync(p, "utf8");
+              if (!g.includes("debug-fixed.keystore")) {
+                const block = `    signingConfigs {\n        debug {\n            storeFile file("debug-fixed.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n    buildTypes {`;
+                g = g.replace("    buildTypes {", block);
+                fs.writeFileSync(p, g, "utf8");
+                console.log("signingConfigs.debug configurado em android/app/build.gradle!");
+              }
+            '
           fi
           if [ -n "$KEYSTORE_BASE64" ] && [ -d "android/app" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
