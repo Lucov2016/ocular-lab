@@ -67,6 +67,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle (evita rate limit do Maven Central e acelera builds)
+        if: ${{ inputs.mode == 'build' || inputs.mode == 'both' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-ocular-lab-${{ runner.os }}-v1
+          restore-keys: |
+            gradle-ocular-lab-${{ runner.os }}-
+
       - name: Preparar e sincronizar Capacitor Android
         if: ${{ inputs.mode == 'build' || inputs.mode == 'both' }}
         run: |
