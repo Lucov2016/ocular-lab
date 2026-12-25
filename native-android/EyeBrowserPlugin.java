@@ -1,6 +1,7 @@
 package com.lucov2016.ocularlab;
 
 import android.annotation.SuppressLint;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.SystemClock;
@@ -253,6 +254,23 @@ public class EyeBrowserPlugin extends Plugin {
                 return;
             }
             call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setOrientation(PluginCall call) {
+        String mode = call.getString("mode", "fullSensor");
+        getActivity().runOnUiThread(() -> {
+            int orient = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+            if ("reversePortrait".equals(mode)) {
+                orient = ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
+            } else if ("portrait".equals(mode)) {
+                orient = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            }
+            getActivity().setRequestedOrientation(orient);
+            JSObject ret = new JSObject();
+            ret.put("mode", mode);
+            call.resolve(ret);
         });
     }
 

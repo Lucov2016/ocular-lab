@@ -42,7 +42,9 @@
 
     <div class="topbar-actions">
       <button id="btn-start" class="btn primary">Iniciar Câmera</button>
-      <button id="btn-calibrate" class="btn secondary" disabled>Calibrar Olhar</button>
+      <button id="btn-calibrate" class="btn secondary" disabled>Calibrar</button>
+      <button id="btn-recenter" class="btn secondary" disabled title="Corrigir desvio de postura em 1s">⌖ Recentrar</button>
+      <button id="btn-flip-180" class="btn secondary" title="Virar tela 180° (Câmera embaixo)">🙃 180°</button>
     </div>
   </header>
 
@@ -327,8 +329,8 @@
   <!-- Overlay de Calibração -->
   <div id="calibration-overlay" class="calibration-overlay hidden">
     <div class="cal-instructions">
-      <h2>Calibração Rápida (<span id="cal-step-num">1</span>/9)</h2>
-      <p>Mantenha o celular a ~45 cm na altura dos olhos e acompanhe cada ponto naturalmente (pode mover levemente a cabeça).</p>
+      <h2 id="cal-title">Calibração Rápida (<span id="cal-step-num">1</span>/9)</h2>
+      <p id="cal-desc">Segure o celular (dica: use 🙃 180° com a câmera embaixo para visão limpa dos olhos!) e acompanhe cada ponto.</p>
       <button id="btn-cancel-cal" class="btn secondary">Cancelar</button>
     </div>
     <div id="cal-target" class="cal-target">
@@ -366,8 +368,10 @@
       <div class="drawer-toggles">
         <button id="btn-fab-toggle-eye" class="btn primary">Controle Ocular: ON</button>
         <button id="btn-fab-toggle-hand" class="btn secondary">Gestos de Mão: OFF</button>
-        <button id="btn-fab-watch-mode" class="btn secondary">Só Assistir (Pausar Clique): OFF</button>
-        <button id="btn-fab-calibrate" class="btn secondary">🎯 Calibrar Olhar (9 pts)</button>
+        <button id="btn-fab-watch-mode" class="btn secondary">Só Assistir: OFF</button>
+        <button id="btn-fab-recenter" class="btn secondary">⌖ Recentrar (1s)</button>
+        <button id="btn-fab-flip-180" class="btn secondary">🙃 Câmera Embaixo (180°)</button>
+        <button id="btn-fab-calibrate" class="btn secondary">🎯 Calibrar (9 pts)</button>
       </div>
 
       <div class="drawer-sliders">

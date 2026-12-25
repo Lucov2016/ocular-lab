@@ -40,6 +40,8 @@ const blinkStateText = document.getElementById('blink-state-text');
 
 const btnStart = document.getElementById('btn-start');
 const btnCalibrate = document.getElementById('btn-calibrate');
+const btnRecenter = document.getElementById('btn-recenter');
+const btnFlip180 = document.getElementById('btn-flip-180');
 const btnTogglePip = document.getElementById('btn-toggle-pip');
 const cameraPip = document.getElementById('camera-pip');
 
@@ -368,17 +370,28 @@ function getSafeCalPointPx(gx, gy) {
 
 const calibration = {
   active: false,
+  recenterOnly: false,
   step: 0,
   samples: [],
   buffer: [],
   currentPt: null,
   stepStartedAt: 0,
 
-  start() {
+  start(recenterOnly = false) {
     this.active = true;
+    this.recenterOnly = recenterOnly;
     this.step = 0;
     this.samples = [];
     this.buffer = [];
+    const calTitle = document.getElementById('cal-title');
+    const calDesc = document.getElementById('cal-desc');
+    if (recenterOnly) {
+      calTitle.innerHTML = 'Recentragem Rápida (1s)';
+      calDesc.textContent = 'Olhe para o ponto central por 1 segundo para corrigir a nova posição da mão.';
+    } else {
+      calTitle.innerHTML = 'Calibração Rápida (<span id="cal-step-num">1</span>/9)';
+      calDesc.textContent = 'Segure o celular (dica: use 🙃 180° com a câmera embaixo!) e acompanhe cada ponto.';
+    }
     calOverlay.classList.remove('hidden');
     cursorEl.classList.add('hidden');
     this._showStep();
@@ -390,10 +403,11 @@ const calibration = {
   },
 
   _showStep() {
-    const g = CAL_GRID[this.step];
+    const g = this.recenterOnly ? { gx: 0.5, gy: 0.5 } : CAL_GRID[this.step];
     const pt = getSafeCalPointPx(g.gx, g.gy);
     this.currentPt = pt;
-    calStepNum.textContent = this.step + 1;
+    const stepSpan = document.getElementById('cal-step-num');
+    if (stepSpan) stepSpan.textContent = this.step + 1;
     calTarget.style.left = `${pt.x}px`;
     calTarget.style.top = `${pt.y}px`;
     this.buffer = [];
@@ -402,8 +416,9 @@ const calibration = {
 
   collect(features, blinkAvg = 0) {
     const elapsed = performance.now() - this.stepStartedAt;
-    // Espera 550ms para o usuário fixar o olhar no ponto e ignora frames durante piscadas
-    if (elapsed < 550 || blinkAvg > 0.18) return;
+    const waitMs = this.recenterOnly ? 380 : 550;
+    const needed = this.recenterOnly ? 16 : 26;
+    if (elapsed < waitMs || blinkAvg > 0.18) return;
 
     this.buffer.push({
       eyeX: features.eyeX,
@@ -412,7 +427,7 @@ const calibration = {
       pitch: features.pitch
     });
 
-    if (this.buffer.length >= 26) {
+    if (this.buffer.length >= needed) {
       this.commitStep();
     }
   },
@@ -427,14 +442,25 @@ const calibration = {
       const arr = core.length > 0 ? core : vals;
       return arr.reduce((s, x) => s + x, 0) / arr.length;
     };
-    this.samples.push({
+    const sample = {
       eyeX: trimmedMean('eyeX'),
       eyeY: trimmedMean('eyeY'),
       yaw: trimmedMean('yaw'),
       pitch: trimmedMean('pitch'),
       tx: this.currentPt.tx,
       ty: this.currentPt.ty
-    });
+    };
+
+    if (this.recenterOnly) {
+      engine.recenterFromFeatures(sample);
+      playTone(880, 0.12, 'sine', 0.15);
+      this.active = false;
+      calOverlay.classList.add('hidden');
+      statusText.textContent = 'Mira recentrada para a posição atual da mão!';
+      return;
+    }
+
+    this.samples.push(sample);
     playTone(540 + this.step * 45, 0.08, 'sine', 0.12);
 
     this.step++;
@@ -442,6 +468,7 @@ const calibration = {
       const res = engine.calibrateFromSamples(this.samples);
       this.active = false;
       calOverlay.classList.add('hidden');
+      btnRecenter.disabled = !res.ok;
       statusText.textContent = res.ok
         ? `Calibrado (9 pts) • Precisão estimada: ${res.accuracyPct}%`
         : 'Falha na calibração. Tente novamente mantendo boa luz.';
@@ -486,7 +513,28 @@ btnStart.addEventListener('click', async () => {
   }
 });
 
-btnCalibrate.addEventListener('click', () => calibration.start());
+btnCalibrate.addEventListener('click', () => calibration.start(false));
+btnRecenter.addEventListener('click', () => {
+  if (engine.isCalibrated) calibration.start(true);
+});
+
+let upsideDownMode = false;
+async function toggleUpsideDown180() {
+  upsideDownMode = !upsideDownMode;
+  const mode = upsideDownMode ? 'reversePortrait' : 'portrait';
+  if (EyeBrowser?.setOrientation) {
+    await EyeBrowser.setOrientation({ mode });
+  }
+  btnFlip180.textContent = upsideDownMode ? '⬆️ Normal' : '🙃 180°';
+  const fabFlip = document.getElementById('btn-fab-flip-180');
+  if (fabFlip) {
+    fabFlip.textContent = upsideDownMode ? '⬆️ Tela Normal' : '🙃 Câmera Embaixo (180°)';
+  }
+  statusText.textContent = upsideDownMode
+    ? 'Modo 180° (Câmera Embaixo)! Calibre nesta posição para máxima visão dos olhos.'
+    : 'Modo retrato normal restaurado.';
+}
+btnFlip180.addEventListener('click', toggleUpsideDown180);
 btnCancelCal.addEventListener('click', () => calibration.cancel());
 btnTogglePip.addEventListener('click', () => cameraPip.classList.toggle('minimized'));
 
@@ -872,6 +920,8 @@ const btnNavExit = document.getElementById('btn-nav-exit');
 const btnFabToggleEye = document.getElementById('btn-fab-toggle-eye');
 const btnFabToggleHand = document.getElementById('btn-fab-toggle-hand');
 const btnFabWatchMode = document.getElementById('btn-fab-watch-mode');
+const btnFabRecenter = document.getElementById('btn-fab-recenter');
+const btnFabFlip180 = document.getElementById('btn-fab-flip-180');
 const btnFabCalibrate = document.getElementById('btn-fab-calibrate');
 
 function syncBrowserPassthrough() {
@@ -999,9 +1049,22 @@ btnFabWatchMode.addEventListener('click', () => {
 btnFabCalibrate.addEventListener('click', () => {
   setDrawerVisible(false);
   if (engine.running) {
-    calibration.start();
+    calibration.start(false);
     syncBrowserPassthrough();
   }
+});
+
+btnFabRecenter.addEventListener('click', () => {
+  setDrawerVisible(false);
+  if (engine.running && engine.isCalibrated) {
+    calibration.start(true);
+    syncBrowserPassthrough();
+  }
+});
+
+btnFabFlip180.addEventListener('click', async () => {
+  await toggleUpsideDown180();
+  setTimeout(syncBrowserPassthrough, 250);
 });
 
 if (EyeBrowser) {

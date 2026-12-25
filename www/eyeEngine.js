@@ -163,6 +163,8 @@ export class EyeEngine {
     this.calX = null;
     this.calY = null;
     this.calStats = null;
+    this.calCenter = null;
+    this.driftOffset = { eyeX: 0, eyeY: 0, yaw: 0, pitch: 0 };
     this.calAccuracyPct = null;
     this.isCalibrated = false;
 
@@ -226,19 +228,29 @@ export class EyeEngine {
     }
   }
 
-  _rawFeatureArray(f) {
-    if (this.trackMode === 'eyes') {
-      return [f.eyeX, f.eyeY, f.eyeX * f.eyeX, f.eyeY * f.eyeY];
-    }
-    if (this.trackMode === 'head') {
-      return [f.yaw, f.pitch, f.yaw * f.yaw, f.pitch * f.pitch];
-    }
-    // Híbrido: olho + cabeça + termo quadrático vertical (corrige câmera no topo do celular)
-    return [f.eyeX, f.eyeY, f.yaw, f.pitch, f.pitch * f.pitch];
+  _applyDriftOffset(f) {
+    return {
+      eyeX: f.eyeX - this.driftOffset.eyeX,
+      eyeY: f.eyeY - this.driftOffset.eyeY,
+      yaw: f.yaw - this.driftOffset.yaw,
+      pitch: f.pitch - this.driftOffset.pitch
+    };
   }
 
-  _standardizedVector(f) {
-    const raw = this._rawFeatureArray(f);
+  _rawFeatureArray(f, applyDrift = false) {
+    const src = applyDrift ? this._applyDriftOffset(f) : f;
+    if (this.trackMode === 'eyes') {
+      return [src.eyeX, src.eyeY, src.eyeX * src.eyeX, src.eyeY * src.eyeY];
+    }
+    if (this.trackMode === 'head') {
+      return [src.yaw, src.pitch, src.yaw * src.yaw, src.pitch * src.pitch];
+    }
+    // Híbrido: olho + cabeça + termo quadrático vertical
+    return [src.eyeX, src.eyeY, src.yaw, src.pitch, src.pitch * src.pitch];
+  }
+
+  _standardizedVector(f, applyDrift = false) {
+    const raw = this._rawFeatureArray(f, applyDrift);
     if (!this.calStats) return [1, ...raw];
     const normed = raw.map((v, i) => (v - this.calStats.mean[i]) / this.calStats.std[i]);
     return [1, ...normed];
@@ -247,8 +259,17 @@ export class EyeEngine {
   calibrateFromSamples(samples) {
     if (!samples || samples.length < 5) return { ok: false, accuracyPct: 0 };
 
+    // Zera qualquer offset de drift anterior e salva a amostra do centro (passo 0)
+    this.driftOffset = { eyeX: 0, eyeY: 0, yaw: 0, pitch: 0 };
+    this.calCenter = {
+      eyeX: samples[0].eyeX,
+      eyeY: samples[0].eyeY,
+      yaw: samples[0].yaw,
+      pitch: samples[0].pitch
+    };
+
     // 1. Padronização Z-Score (crucial para equilibrar escalas de olho vs cabeça)
-    const rawList = samples.map((s) => this._rawFeatureArray(s));
+    const rawList = samples.map((s) => this._rawFeatureArray(s, false));
     const dim = rawList[0].length;
     const mean = Array(dim).fill(0);
     const std = Array(dim).fill(0);
@@ -268,7 +289,7 @@ export class EyeEngine {
     this.calStats = { mean, std };
 
     // 2. Regressão Ridge padronizada
-    const fn = (s) => this._standardizedVector(s);
+    const fn = (s) => this._standardizedVector(s, false);
     const wx = fitRidge(samples, fn, 'tx', 0.12);
     const wy = fitRidge(samples, fn, 'ty', 0.12);
     if (!wx || !wy) return { ok: false, accuracyPct: 0 };
@@ -292,6 +313,23 @@ export class EyeEngine {
     this.calAccuracyPct = accuracyPct;
 
     return { ok: true, accuracyPct };
+  }
+
+  /**
+   * Recentragem instantânea (1 ponto): corrige o drift de mão/postura em < 1s
+   * sem precisar refazer os 9 pontos de calibração!
+   */
+  recenterFromFeatures(currentCenter) {
+    if (!this.isCalibrated || !this.calCenter) return false;
+    this.driftOffset = {
+      eyeX: currentCenter.eyeX - this.calCenter.eyeX,
+      eyeY: currentCenter.eyeY - this.calCenter.eyeY,
+      yaw: currentCenter.yaw - this.calCenter.yaw,
+      pitch: currentCenter.pitch - this.calCenter.pitch
+    };
+    this.filterX.reset();
+    this.filterY.reset();
+    return true;
   }
 
   /**
@@ -386,7 +424,7 @@ export class EyeEngine {
   _mapToScreen(features) {
     let nx, ny;
     if (this.isCalibrated && this.calX && this.calY) {
-      const vec = this._standardizedVector(features);
+      const vec = this._standardizedVector(features, true);
       nx = vec.reduce((acc, v, i) => acc + v * this.calX[i], 0);
       ny = vec.reduce((acc, v, i) => acc + v * this.calY[i], 0);
     } else {
