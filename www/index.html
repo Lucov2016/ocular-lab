@@ -55,8 +55,8 @@
       <div>
         <h2>Olhe para apontar • Pisque 2x rápido para selecionar</h2>
         <p>
-          Clique em <strong>Iniciar Câmera</strong>, faça a calibração rápida de 5 pontos e teste os dois modos abaixo.
-          Tudo roda localmente no seu navegador usando MediaPipe Face Landmarker.
+          Clique em <strong>Iniciar Câmera</strong>, faça a calibração rápida de 9 pontos e teste os modos abaixo.
+          Tudo roda localmente usando MediaPipe Face Landmarker.
         </p>
       </div>
       <div class="blink-pill" id="blink-pill">
@@ -274,6 +274,24 @@
           <label class="control-row checkbox-row">
             <input type="checkbox" id="ctrl-cursor-hidden" />
             <span>Ocultar Mira Totalmente (invisível, mas ativo)</span>
+          </label>
+
+          <hr class="lab-divider" />
+          <h4>Enquadramento / Crop Regional da Câmera</h4>
+
+          <label class="control-row">
+            <span>Zoom da Região (<strong id="val-crop-zoom">1.0× (Aberto)</strong>)</span>
+            <input type="range" id="ctrl-crop-zoom" min="1.0" max="2.2" step="0.1" value="1.0" />
+          </label>
+
+          <label class="control-row">
+            <span>Altura da Região — Topo ↔ Base (<strong id="val-crop-y">25%</strong>)</span>
+            <input type="range" id="ctrl-crop-y" min="0" max="100" step="5" value="25" />
+          </label>
+
+          <label class="control-row">
+            <span>Posição Horizontal — Esq ↔ Dir (<strong id="val-crop-x">50%</strong>)</span>
+            <input type="range" id="ctrl-crop-x" min="0" max="100" step="5" value="50" />
           </label>
         </div>
 

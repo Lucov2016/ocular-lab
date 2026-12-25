@@ -902,6 +902,31 @@ ctrlCursorDiscreet.addEventListener('change', () => {
 
 applyCursorAppearance();
 
+// --- ENQUADRAMENTO / CROP REGIONAL DA CÂMERA ---
+const ctrlCropZoom = document.getElementById('ctrl-crop-zoom');
+const ctrlCropY = document.getElementById('ctrl-crop-y');
+const ctrlCropX = document.getElementById('ctrl-crop-x');
+const valCropZoom = document.getElementById('val-crop-zoom');
+const valCropY = document.getElementById('val-crop-y');
+const valCropX = document.getElementById('val-crop-x');
+
+function applyCropControls() {
+  const z = parseFloat(ctrlCropZoom.value);
+  const y = parseInt(ctrlCropY.value, 10);
+  const x = parseInt(ctrlCropX.value, 10);
+  engine.cropZoom = z;
+  engine.cropY = y / 100;
+  engine.cropX = x / 100;
+  valCropZoom.textContent = z <= 1.02 ? '1.0× (Sensor inteiro)' : `${z.toFixed(1)}×`;
+  valCropY.textContent = `${y}%`;
+  valCropX.textContent = `${x}%`;
+}
+
+[ctrlCropZoom, ctrlCropY, ctrlCropX].forEach((el) =>
+  el.addEventListener('input', applyCropControls)
+);
+applyCropControls();
+
 // --- MODO NAVEGADOR LIVRE + BOTÃO FLUTUANTE (FAB) + GESTOS DE MÃO ---
 const browserHomeUrl = document.getElementById('browser-home-url');
 const btnBrowserOpen = document.getElementById('btn-browser-open');

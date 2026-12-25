@@ -610,8 +610,9 @@ body {
 .camera-pip video,
 .camera-pip canvas {
   width: 100%;
-  height: 150px;
-  object-fit: cover;
+  height: 170px;
+  object-fit: contain;
+  background: #000;
   display: block;
   transform: scaleX(-1);
 }
@@ -1144,13 +1145,13 @@ body.browser-active .camera-pip {
   }
 
   .camera-pip {
-    width: 132px;
+    width: 120px;
     right: 10px;
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   }
 
   .camera-pip video,
   .camera-pip canvas {
-    height: 98px;
+    height: 156px;
   }
 }

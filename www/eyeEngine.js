@@ -156,6 +156,13 @@ export class EyeEngine {
     this.blinkThreshold = 0.42;
     this.blinkWindowMs = 650;
 
+    // Crop regional da câmera (permite focar em qualquer região do sensor sem inclinar o celular)
+    this.cropZoom = 1.0; // 1.0 = sensor inteiro (máximo campo de visão), até 2.2 = zoom regional
+    this.cropX = 0.5;    // 0.0 (esquerda) .. 0.5 (centro) .. 1.0 (direita)
+    this.cropY = 0.25;   // 0.0 (topo do sensor) .. 0.5 (centro) .. 1.0 (base)
+    this.cropCanvas = document.createElement('canvas');
+    this.cropCtx = this.cropCanvas.getContext('2d', { willReadFrequently: false });
+
     this.filterX = new AdaptiveFilter();
     this.filterY = new AdaptiveFilter();
     this.blinkDetector = new DoubleBlinkDetector();
@@ -197,21 +204,34 @@ export class EyeEngine {
       outputFacialTransformationMatrixes: true
     });
 
-    onStatus?.('Solicitando acesso à câmera frontal (HD)...');
+    onStatus?.('Solicitando câmera frontal (campo vertical máximo 4:3)...');
+    const isPortrait = window.innerHeight >= window.innerWidth;
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'user',
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
+        // No celular em retrato, pedir 4:3 vertical (3:4) evita que o Android corte o topo e a base do sensor!
+        width: { ideal: isPortrait ? 720 : 960 },
+        height: { ideal: isPortrait ? 960 : 720 }
       },
       audio: false
     });
 
+    // Se a câmera suportar zoom óptico/digital, força a abertura mais ampla (mínimo zoom)
+    try {
+      const track = stream.getVideoTracks()[0];
+      const caps = track.getCapabilities?.();
+      if (caps?.zoom && typeof caps.zoom.min === 'number') {
+        await track.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] });
+      }
+    } catch {
+      // Alguns dispositivos não suportam constraint de zoom
+    }
+
     this.videoEl.srcObject = stream;
     await this.videoEl.play();
 
-    this.canvasEl.width = this.videoEl.videoWidth || 640;
-    this.canvasEl.height = this.videoEl.videoHeight || 480;
+    this.canvasEl.width = this.videoEl.videoWidth || 720;
+    this.canvasEl.height = this.videoEl.videoHeight || 960;
 
     this.running = true;
     onStatus?.('Câmera ativa! Faça a calibração de 9 pontos para máxima precisão.');
@@ -466,25 +486,52 @@ export class EyeEngine {
     return this.posHistory[0]?.pos || this.frozenPos || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
   }
 
-  _drawOverlay(features, blinkAvg) {
+  _getCropRect(vw, vh) {
+    const z = Math.max(1.0, Math.min(2.4, this.cropZoom));
+    const sw = Math.round(vw / z);
+    const sh = Math.round(vh / z);
+    const maxSx = Math.max(0, vw - sw);
+    const maxSy = Math.max(0, vh - sh);
+    // cropX é espelhado porque a câmera frontal é exibida espelhada
+    const sx = Math.round((1 - this.cropX) * maxSx);
+    const sy = Math.round(this.cropY * maxSy);
+    return { sx, sy, sw, sh };
+  }
+
+  _drawOverlay(features, blinkAvg, cropRect) {
     const ctx = this.ctx;
     const w = this.canvasEl.width;
     const h = this.canvasEl.height;
     ctx.clearRect(0, 0, w, h);
 
+    // Desenha o retângulo da região de crop quando zoom > 1.02
+    if (cropRect && this.cropZoom > 1.02) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+      ctx.lineWidth = Math.max(3, w * 0.008);
+      ctx.setLineDash([12, 8]);
+      ctx.strokeRect(cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh);
+      ctx.restore();
+    }
+
     if (!features) return;
 
-    const drawDot = (pt, color, r = 4) => {
+    const ox = cropRect ? cropRect.sx : 0;
+    const oy = cropRect ? cropRect.sy : 0;
+    const ow = cropRect ? cropRect.sw : w;
+    const oh = cropRect ? cropRect.sh : h;
+
+    const drawDot = (pt, color, r = 5) => {
       ctx.beginPath();
-      ctx.arc(pt.x * w, pt.y * h, r, 0, Math.PI * 2);
+      ctx.arc(ox + pt.x * ow, oy + pt.y * oh, r, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
     };
 
     const blinkColor = blinkAvg >= this.blinkThreshold ? '#fbbf24' : '#38bdf8';
-    drawDot(features.lIris, blinkColor, 5);
-    drawDot(features.rIris, blinkColor, 5);
-    drawDot(features.nose, '#34d399', 4);
+    drawDot(features.lIris, blinkColor, 6);
+    drawDot(features.rIris, blinkColor, 6);
+    drawDot(features.nose, '#34d399', 5);
   }
 
   _loop() {
@@ -506,7 +553,28 @@ export class EyeEngine {
       this.videoEl.currentTime !== this.lastVideoTime
     ) {
       this.lastVideoTime = this.videoEl.currentTime;
-      const results = this.landmarker.detectForVideo(this.videoEl, now);
+
+      const vw = this.videoEl.videoWidth || 720;
+      const vh = this.videoEl.videoHeight || 960;
+      let inputSource = this.videoEl;
+      let cropRect = null;
+
+      // Se o usuário ativou crop regional (zoom > 1.02), recorta a região escolhida do sensor
+      if (this.cropZoom > 1.02) {
+        cropRect = this._getCropRect(vw, vh);
+        if (this.cropCanvas.width !== cropRect.sw || this.cropCanvas.height !== cropRect.sh) {
+          this.cropCanvas.width = cropRect.sw;
+          this.cropCanvas.height = cropRect.sh;
+        }
+        this.cropCtx.drawImage(
+          this.videoEl,
+          cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh,
+          0, 0, cropRect.sw, cropRect.sh
+        );
+        inputSource = this.cropCanvas;
+      }
+
+      const results = this.landmarker.detectForVideo(inputSource, now);
       const faceFound = results.faceLandmarks && results.faceLandmarks.length > 0;
 
       if (faceFound) {
@@ -564,7 +632,7 @@ export class EyeEngine {
           }
         }
 
-        this._drawOverlay(features, blinkAvg);
+        this._drawOverlay(features, blinkAvg, cropRect);
 
         this.onFrame?.({
           faceFound: true,
@@ -580,7 +648,7 @@ export class EyeEngine {
           isCalibrated: this.isCalibrated
         });
       } else {
-        this._drawOverlay(null, 0);
+        this._drawOverlay(null, 0, cropRect);
         this.onFrame?.({
           faceFound: false,
           fps: this.fpsCounter.fps,
