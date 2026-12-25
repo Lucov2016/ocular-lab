@@ -16,13 +16,17 @@ class AdaptiveFilter {
     this.value = null;
   }
 
-  filter(next, smoothness = 0.65) {
+  filter(next, smoothness = 0.65, deadzone = 0.008) {
     if (this.value === null) {
       this.value = next;
       return next;
     }
     const delta = Math.abs(next - this.value);
-    const adaptiveAlpha = Math.min(1, Math.max(0.05, (1 - smoothness) + delta * 1.5));
+    // Zona morta: ignora micro-tremor natural da câmera quando o olhar está fixo
+    if (delta < deadzone) {
+      return this.value;
+    }
+    const adaptiveAlpha = Math.min(1, Math.max(0.05, (1 - smoothness) + delta * 1.55));
     this.value = this.value + adaptiveAlpha * (next - this.value);
     return this.value;
   }
@@ -191,12 +195,12 @@ export class EyeEngine {
       outputFacialTransformationMatrixes: true
     });
 
-    onStatus?.('Solicitando acesso à câmera frontal...');
+    onStatus?.('Solicitando acesso à câmera frontal (HD)...');
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'user',
-        width: { ideal: 640 },
-        height: { ideal: 480 }
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
       },
       audio: false
     });

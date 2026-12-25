@@ -159,20 +159,40 @@ function findTargetAt(x, y) {
     }
   }
 
-  // 2. Se o Ímã estiver ativo, puxa para o alvo mais próximo dentro de um raio de 42px
+  // 2. Se o Ímã estiver ativo, puxa para o alvo mais próximo (65px) com histerese (92px para soltar)
   if (snapEnabled) {
-    let best = null;
-    let bestDist = 42;
-    for (const el of candidates) {
-      const r = el.getBoundingClientRect();
+    const distToRect = (r) => {
       const dx = Math.max(r.left - x, 0, x - r.right);
       const dy = Math.max(r.top - y, 0, y - r.bottom);
-      const dist = Math.hypot(dx, dy);
+      return Math.hypot(dx, dy);
+    };
+
+    let best = null;
+    let bestDist = 65;
+    for (const el of candidates) {
+      const r = el.getBoundingClientRect();
+      const dist = distToRect(r);
       if (dist < bestDist) {
         bestDist = dist;
-        best = { el, cx: r.left + r.width / 2, cy: r.top + r.height / 2, direct: false };
+        best = { el, cx: r.left + r.width / 2, cy: r.top + r.height / 2, direct: false, dist };
       }
     }
+
+    // Histerese: se já estava travado em um alvo e ele continua dentro de 92px, mantém travado
+    // a menos que outro alvo esteja claramente muito mais perto
+    if (currentHoverTarget && candidates.includes(currentHoverTarget)) {
+      const curRect = currentHoverTarget.getBoundingClientRect();
+      const curDist = distToRect(curRect);
+      if (curDist < 92 && (!best || best.el === currentHoverTarget || curDist <= best.dist + 22)) {
+        return {
+          el: currentHoverTarget,
+          cx: curRect.left + curRect.width / 2,
+          cy: curRect.top + curRect.height / 2,
+          direct: false
+        };
+      }
+    }
+
     return best;
   }
 
@@ -360,20 +380,26 @@ const calibration = {
       pitch: features.pitch
     });
 
-    if (this.buffer.length >= 22) {
+    if (this.buffer.length >= 26) {
       this.commitStep();
     }
   },
 
   commitStep() {
     if (!this.active || this.buffer.length === 0 || !this.currentPt) return;
-    const n = this.buffer.length;
-    const avg = (key) => this.buffer.reduce((s, v) => s + v[key], 0) / n;
+    // Mediana aparada (trimmed mean 25%): descarta extremos/micro-sacadas para calibrar muito mais firme
+    const trimmedMean = (key) => {
+      const vals = this.buffer.map((v) => v[key]).sort((a, b) => a - b);
+      const cut = Math.floor(vals.length * 0.25);
+      const core = vals.slice(cut, vals.length - cut);
+      const arr = core.length > 0 ? core : vals;
+      return arr.reduce((s, x) => s + x, 0) / arr.length;
+    };
     this.samples.push({
-      eyeX: avg('eyeX'),
-      eyeY: avg('eyeY'),
-      yaw: avg('yaw'),
-      pitch: avg('pitch'),
+      eyeX: trimmedMean('eyeX'),
+      eyeY: trimmedMean('eyeY'),
+      yaw: trimmedMean('yaw'),
+      pitch: trimmedMean('pitch'),
       tx: this.currentPt.tx,
       ty: this.currentPt.ty
     });
