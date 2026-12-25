@@ -282,7 +282,7 @@ function handleEngineFrame(data) {
     return;
   }
 
-  pipStatus.textContent = `${data.fps} FPS`;
+  pipStatus.textContent = `${data.fps} FPS • ${(data.zoom || 1).toFixed(1)}×`;
 
   // Medidores de piscada
   valBlinkL.textContent = data.blinkL.toFixed(2);
@@ -902,7 +902,8 @@ ctrlCursorDiscreet.addEventListener('change', () => {
 
 applyCursorAppearance();
 
-// --- ENQUADRAMENTO / CROP REGIONAL DA CÂMERA ---
+// --- ENQUADRAMENTO / AUTO-ZOOM & CROP REGIONAL DA CÂMERA ---
+const ctrlAutoZoom = document.getElementById('ctrl-auto-zoom');
 const ctrlCropZoom = document.getElementById('ctrl-crop-zoom');
 const ctrlCropY = document.getElementById('ctrl-crop-y');
 const ctrlCropX = document.getElementById('ctrl-crop-x');
@@ -911,19 +912,28 @@ const valCropY = document.getElementById('val-crop-y');
 const valCropX = document.getElementById('val-crop-x');
 
 function applyCropControls() {
+  const autoOn = ctrlAutoZoom.checked;
   const z = parseFloat(ctrlCropZoom.value);
   const y = parseInt(ctrlCropY.value, 10);
   const x = parseInt(ctrlCropX.value, 10);
+  engine.autoFollowZoom = autoOn;
   engine.cropZoom = z;
   engine.cropY = y / 100;
   engine.cropX = x / 100;
-  valCropZoom.textContent = z <= 1.02 ? '1.0× (Sensor inteiro)' : `${z.toFixed(1)}×`;
+  ctrlCropZoom.disabled = autoOn;
+  ctrlCropY.disabled = autoOn;
+  ctrlCropX.disabled = autoOn;
+  valCropZoom.textContent = autoOn
+    ? 'Automático'
+    : z <= 1.02
+      ? '1.0× (Sensor inteiro)'
+      : `${z.toFixed(1)}×`;
   valCropY.textContent = `${y}%`;
   valCropX.textContent = `${x}%`;
 }
 
-[ctrlCropZoom, ctrlCropY, ctrlCropX].forEach((el) =>
-  el.addEventListener('input', applyCropControls)
+[ctrlAutoZoom, ctrlCropZoom, ctrlCropY, ctrlCropX].forEach((el) =>
+  el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', applyCropControls)
 );
 applyCropControls();
 

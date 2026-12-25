@@ -156,10 +156,14 @@ export class EyeEngine {
     this.blinkThreshold = 0.42;
     this.blinkWindowMs = 650;
 
-    // Crop regional da câmera (permite focar em qualquer região do sensor sem inclinar o celular)
-    this.cropZoom = 1.0; // 1.0 = sensor inteiro (máximo campo de visão), até 2.2 = zoom regional
-    this.cropX = 0.5;    // 0.0 (esquerda) .. 0.5 (centro) .. 1.0 (direita)
-    this.cropY = 0.25;   // 0.0 (topo do sensor) .. 0.5 (centro) .. 1.0 (base)
+    // Crop regional / Auto-Zoom com acompanhamento suave dos olhos
+    this.autoFollowZoom = true; // Liga o acompanhamento automático com zoom seguro nos olhos/rosto
+    this.roi = { cx: 0.5, cy: 0.5, scale: 1.0 }; // scale 1.0 = aberto, 0.48 = ~2.1x zoom
+    this.missedFrames = 0;
+
+    this.cropZoom = 1.0; // Usado quando autoFollowZoom = false (modo manual)
+    this.cropX = 0.5;
+    this.cropY = 0.25;
     this.cropCanvas = document.createElement('canvas');
     this.cropCtx = this.cropCanvas.getContext('2d', { willReadFrequently: false });
 
@@ -487,6 +491,15 @@ export class EyeEngine {
   }
 
   _getCropRect(vw, vh) {
+    if (this.autoFollowZoom) {
+      const scale = Math.max(0.46, Math.min(1.0, this.roi.scale));
+      const sw = Math.round(vw * scale);
+      const sh = Math.round(vh * scale);
+      const sx = Math.max(0, Math.min(vw - sw, Math.round(this.roi.cx * vw - sw / 2)));
+      const sy = Math.max(0, Math.min(vh - sh, Math.round(this.roi.cy * vh - sh / 2)));
+      return { sx, sy, sw, sh, zoom: 1 / scale };
+    }
+
     const z = Math.max(1.0, Math.min(2.4, this.cropZoom));
     const sw = Math.round(vw / z);
     const sh = Math.round(vh / z);
@@ -495,7 +508,49 @@ export class EyeEngine {
     // cropX é espelhado porque a câmera frontal é exibida espelhada
     const sx = Math.round((1 - this.cropX) * maxSx);
     const sy = Math.round(this.cropY * maxSy);
-    return { sx, sy, sw, sh };
+    return { sx, sy, sw, sh, zoom: z };
+  }
+
+  _updateAutoFollowROI(landmarks, cropRect, vw, vh) {
+    if (!this.autoFollowZoom) return;
+
+    const ox = cropRect ? cropRect.sx : 0;
+    const oy = cropRect ? cropRect.sy : 0;
+    const ow = cropRect ? cropRect.sw : vw;
+    const oh = cropRect ? cropRect.sh : vh;
+
+    const toFull = (pt) => ({
+      x: (ox + pt.x * ow) / vw,
+      y: (oy + pt.y * oh) / vh
+    });
+
+    // Centro ancorado entre os olhos e a ponte nasal (mantém olhos e rosto inteiro com margem segura)
+    const lEye = toFull(landmarks[33]);
+    const rEye = toFull(landmarks[263]);
+    const nose = toFull(landmarks[1]);
+    const lCheek = toFull(landmarks[234]);
+    const rCheek = toFull(landmarks[454]);
+
+    const targetCx = (lEye.x + rEye.x + nose.x) / 3;
+    const targetCy = ((lEye.y + rEye.y) * 0.5) * 0.65 + nose.y * 0.35;
+
+    // Largura do rosto no sensor inteiro: ajusta o zoom para o rosto ocupar ~52% da largura do recorte
+    // (dá zoom claro nos olhos mas mantém margem generosa para nunca cortar os olhos ou perder o rosto)
+    const fullFaceW = Math.max(0.12, Math.hypot(rCheek.x - lCheek.x, rCheek.y - lCheek.y));
+    const targetScale = Math.max(0.46, Math.min(1.0, fullFaceW / 0.52));
+
+    // Deadzone + suavização lenta: movimentos mínimos não sacodem o recorte
+    const dx = targetCx - this.roi.cx;
+    const dy = targetCy - this.roi.cy;
+    const ds = targetScale - this.roi.scale;
+
+    if (Math.hypot(dx, dy) > 0.025) {
+      this.roi.cx += dx * 0.12;
+      this.roi.cy += dy * 0.12;
+    }
+    if (Math.abs(ds) > 0.03) {
+      this.roi.scale += ds * 0.08;
+    }
   }
 
   _drawOverlay(features, blinkAvg, cropRect) {
@@ -504,10 +559,12 @@ export class EyeEngine {
     const h = this.canvasEl.height;
     ctx.clearRect(0, 0, w, h);
 
-    // Desenha o retângulo da região de crop quando zoom > 1.02
-    if (cropRect && this.cropZoom > 1.02) {
+    // Desenha o retângulo da região de crop (verde = Auto-Zoom, azul = Manual)
+    if (cropRect && cropRect.zoom > 1.03) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+      ctx.strokeStyle = this.autoFollowZoom
+        ? 'rgba(52, 211, 153, 0.92)'
+        : 'rgba(56, 189, 248, 0.9)';
       ctx.lineWidth = Math.max(3, w * 0.008);
       ctx.setLineDash([12, 8]);
       ctx.strokeRect(cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh);
@@ -559,8 +616,9 @@ export class EyeEngine {
       let inputSource = this.videoEl;
       let cropRect = null;
 
-      // Se o usuário ativou crop regional (zoom > 1.02), recorta a região escolhida do sensor
-      if (this.cropZoom > 1.02) {
+      // Aplica recorte quando Auto-Zoom (com zoom > 1.03) ou Crop Manual (> 1.02) está ativo
+      const wantCrop = this.autoFollowZoom ? this.roi.scale < 0.97 : this.cropZoom > 1.02;
+      if (wantCrop) {
         cropRect = this._getCropRect(vw, vh);
         if (this.cropCanvas.width !== cropRect.sw || this.cropCanvas.height !== cropRect.sh) {
           this.cropCanvas.width = cropRect.sw;
@@ -578,7 +636,9 @@ export class EyeEngine {
       const faceFound = results.faceLandmarks && results.faceLandmarks.length > 0;
 
       if (faceFound) {
+        this.missedFrames = 0;
         const landmarks = results.faceLandmarks[0];
+        this._updateAutoFollowROI(landmarks, cropRect, vw, vh);
 
         const blendMap = {};
         const shapes = results.faceBlendshapes?.[0]?.categories;
@@ -653,9 +713,17 @@ export class EyeEngine {
           blinkEvent: blinkResult.event,
           blinkState: blinkResult.state,
           fps: this.fpsCounter.fps,
+          zoom: cropRect ? cropRect.zoom : 1.0,
           isCalibrated: this.isCalibrated
         });
       } else {
+        this.missedFrames++;
+        // Se perder o rosto por ~6 frames, abre o zoom suavemente para reencontrar na hora
+        if (this.autoFollowZoom && this.missedFrames >= 6) {
+          this.roi.scale = Math.min(1.0, this.roi.scale + 0.12);
+          this.roi.cx += (0.5 - this.roi.cx) * 0.15;
+          this.roi.cy += (0.5 - this.roi.cy) * 0.15;
+        }
         this._drawOverlay(null, 0, cropRect);
         this.onFrame?.({
           faceFound: false,
